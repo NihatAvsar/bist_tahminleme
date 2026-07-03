@@ -1,0 +1,12 @@
+symbol,name,market,sector,currency,is_active,base_price
+THYAO,Türk Hava Yolları,BIST,Ulaştırma,TRY,true,291.25
+ASELS,Aselsan,BIST,Savunma,TRY,true,84.45
+KCHOL,Koç Holding,BIST,Holding,TRY,true,186.80
+EREGL,Ereğli Demir Çelik,BIST,Metal,TRY,true,28.72
+BIMAS,BİM Birleşik Mağazalar,BIST,Perakende,TRY,true,512.00
+SISE,Şişecam,BIST,Cam,TRY,true,42.16
+TUPRS,Tüpraş,BIST,Enerji,TRY,true,176.90
+GARAN,Garanti BBVA,BIST,Bankacılık,TRY,true,128.10
+AKBNK,Akbank,BIST,Bankacılık,TRY,true,67.35
+ISCTR,Türkiye İş Bankası C,BIST,Bankacılık,TRY,true,14.68
+
