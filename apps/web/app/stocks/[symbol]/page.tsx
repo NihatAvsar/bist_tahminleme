@@ -18,7 +18,12 @@ interface Detail {
   signal:{signal:Signal;confidence:number;risk:Risk;reasons:string[];warnings?:string[];risk_factors:string[];invalidations:string[];support:number|null;resistance:number|null;rule_score?:number;ml_score?:number;risk_penalty?:number;final_score?:number;market_regime?:string;data_quality_score?:number};
 }
 
-const demoDetail:Detail={symbol:"THYAO",name:"Türk Hava Yolları",sector:"Ulaştırma",price:291.25,change_percent:2.48,volume:4821000,source:"mock",is_delayed:true,timestamp:new Date().toISOString(),financials:{market_cap_billion:392.4,pe_ratio:8.7,pb_ratio:1.4,dividend_yield:1.2},levels:{support:278.4,resistance:302.8},signal:{signal:"BUY",confidence:.78,risk:"MEDIUM",reasons:["Fiyat 20 günlük hareketli ortalamanın üzerinde","Kısa vadeli trend uzun vadeli trendin üzerinde","RSI nötr/olumlu bölgede (58.4)","MACD momentumu pozitif","Hacim 20 günlük ortalamanın üzerinde"],risk_factors:["Oynaklık ortalamanın üzerinde"],invalidations:["278,40 ₺ destek seviyesi aşağı kırılırsa olumlu görünüm zayıflar","302,80 ₺ direncinde başarısızlık momentumu sınırlayabilir"],support:278.4,resistance:302.8}};
+interface TimeframeSignal {
+  timeframe:"1H"|"1D"|"1W"; signal:Signal; confidence:number; risk:Risk;
+  final_score:number; data_timestamp:string; is_delayed:boolean; warnings:string[];
+}
+
+interface TimeframeError { timeframe:"1H"|"1D"|"1W"; message:string }
 
 function PriceChart({rows}:{rows:Candle[]}) {
   const values=rows.map(r=>r.close); const min=Math.min(...values); const max=Math.max(...values); const span=max-min||1;
@@ -30,18 +35,27 @@ function PriceChart({rows}:{rows:Candle[]}) {
 
 export default function StockDetailPage() {
   const {symbol}=useParams<{symbol:string}>(); const upper=symbol.toUpperCase();
-  const [detail,setDetail]=useState<Detail>({...demoDetail,symbol:upper});
-  const [rows,setRows]=useState<Candle[]>(Array.from({length:90},(_,i)=>({time:"",open:240+i*.5,high:244+i*.5,low:238+i*.5,close:240+i*.52+Math.sin(i/5)*7,volume:3000000})));
-  const [indicator,setIndicator]=useState<Indicator>({rsi14:58.4,macd_histogram:1.72,sma20:282.4,sma50:271.3,atr14:7.8,volume_ratio:1.32,volatility_score:42});
+  const [detail,setDetail]=useState<Detail|null>(null);
+  const [rows,setRows]=useState<Candle[]>([]);
+  const [indicator,setIndicator]=useState<Indicator>({rsi14:null,macd_histogram:null,sma20:null,sma50:null,atr14:null,volume_ratio:null,volatility_score:null});
   const [history,setHistory]=useState<Array<{created_at:string;signal:Signal;confidence:number;final_score:number;risk:Risk}>>([]);
+  const [timeframeSignals,setTimeframeSignals]=useState<TimeframeSignal[]>([]);
+  const [timeframeErrors,setTimeframeErrors]=useState<TimeframeError[]>([]);
   const [error,setError]=useState("");
   useEffect(()=>{let active=true;async function load(){setError("");try{const [nextDetail,nextRows,nextIndicators]=await Promise.all([api<Detail>(`/stocks/${upper}`),api<{data:Array<{timestamp:string;open:number;high:number;low:number;close:number;volume:number}>}>(`/stocks/${upper}/ohlcv?limit=120`),api<Indicator[]>(`/stocks/${upper}/indicators?limit=1`)]);if(!active)return;setDetail(nextDetail);setRows(nextRows.data.map(row=>({...row,time:row.timestamp})));if(nextIndicators[0])setIndicator(nextIndicators[0]);const signalHistory=await api<typeof history>(`/signals/history?symbol=${upper}&limit=8`);if(active)setHistory(signalHistory)}catch(reason){if(active)setError(reason instanceof Error?reason.message:"Hisse verisi alınamadı")}}load();return()=>{active=false}},[upper]);
+  useEffect(()=>{let active=true;api<{signals:TimeframeSignal[];errors:TimeframeError[]}>(`/stocks/${upper}/signals/timeframes`).then(result=>{if(active){setTimeframeSignals(result.signals);setTimeframeErrors(result.errors)}}).catch(()=>{if(active){setTimeframeSignals([]);setTimeframeErrors([{timeframe:"1H",message:"Zaman dilimi verisi alınamadı."}])}});return()=>{active=false}},[upper]);
+  if(!detail)return <>
+    <Link href="/stocks" className="updated"><ArrowLeft size={13}/> Hisselere dön</Link>
+    <div className="card panel-body" style={{textAlign:"center",padding:40}}>{error?<ApiError message={error}/>:<><Activity size={24} className="spin"/><p style={{marginTop:12,color:"var(--muted)"}}>Gerçek veriler yükleniyor…</p></>}</div>
+  </>;
+  const hourlySignal=timeframeSignals.find(item=>item.timeframe==="1H");
   return <>
     <Link href="/stocks" className="updated"><ArrowLeft size={13}/> Hisselere dön</Link>
     <div className="page-heading" style={{marginTop:14}}>
       <div className="stock-name"><i className="stock-logo" style={{height:44,width:44,fontSize:12}}>{upper.slice(0,2)}</i><span><h1 style={{marginBottom:3}}>{upper} <small style={{fontSize:12,color:"var(--muted)",fontWeight:500}}>· {detail.name}</small></h1><p>{detail.sector} · Borsa İstanbul · TRY</p></span></div>
-      <div className="heading-actions"><button className="btn"><Star size={14}/> Takibe al</button><button className="btn"><Zap size={14}/> Alarm kur</button></div>
+      <div className="heading-actions"><button className="btn"><Star size={14}/> Takibe al</button><a className="btn" href={`/paper-trading?symbol=${upper}&side=${detail.signal.signal==="SELL"?"SELL":"BUY"}`}>Sanal emir oluştur</a><a className="btn" href={`/alerts?symbol=${upper}&type=PRICE_ABOVE`}><Zap size={14}/> Fiyat alarmı kur</a></div>
     </div>
+    {hourlySignal&&<div className="card panel-body" style={{marginBottom:14,display:"flex",justifyContent:"space-between",alignItems:"center",gap:16}}><div><small style={{color:"var(--muted)"}}>SAATLİK MODEL SİNYALİ</small><div style={{marginTop:4,fontSize:18,fontWeight:700}} className={hourlySignal.signal==="BUY"?"positive":hourlySignal.signal==="SELL"?"negative":""}>{hourlySignal.signal==="BUY"?"AL":hourlySignal.signal==="SELL"?"SAT":"TUT"}</div></div><div style={{textAlign:"right"}}><small style={{color:"var(--muted)"}}>Güven · Risk</small><div style={{marginTop:4}}>%{Math.round(hourlySignal.confidence*100)} · {hourlySignal.risk}</div></div></div>}
     {error&&<ApiError message={error}/>}
     <DataSourceNotice source={detail.data_source?.source??detail.source} isDelayed={detail.data_source?.is_delayed??detail.is_delayed} updatedAt={detail.data_source?.updated_at??detail.timestamp}/>
     <div className="stats-row" style={{marginBottom:14}}>
@@ -63,10 +77,12 @@ export default function StockDetailPage() {
       </div>
       <div className="section-stack">
         <SignalSummaryCard signal={detail.signal.signal} confidence={detail.signal.confidence} risk={detail.signal.risk}/>
+        <div className="card"><div className="card-header"><h2><Clock3 size={15}/> Çoklu Zaman Dilimi Sinyalleri</h2><span className="updated">Teknik model</span></div><div className="stats-row panel-body">{timeframeSignals.length?timeframeSignals.map(item=><div className="stat" key={item.timeframe}><span>{item.timeframe === "1H" ? "Saatlik" : item.timeframe === "1D" ? "Günlük" : "Haftalık"}</span><b className={item.signal === "BUY" ? "positive" : item.signal === "SELL" ? "negative" : ""}>{item.signal === "BUY" ? "AL" : item.signal === "SELL" ? "SAT" : "TUT"}</b><div className="metric-sub">Güven %{Math.round(item.confidence * 100)} · {item.risk}</div></div>):<div className="empty-state"><p>{timeframeErrors[0]?.message ?? "Zaman dilimi sinyalleri yükleniyor…"}</p></div>}</div>{timeframeErrors.length>0&&<div className="panel-body"><small style={{color:"var(--muted)"}}>{timeframeErrors.map(item=>`${item.timeframe}: ${item.message}`).join(" · ")}</small></div>}</div>
         <div className="card"><div className="card-header"><h2><Activity size={15}/> Sinyal Skorları</h2><span className="updated">Rejim: {detail.signal.market_regime??"UNCERTAIN"}</span></div><div className="stats-row panel-body">
           {[["Kural Skoru",detail.signal.rule_score??0],["ML Skoru",detail.signal.ml_score??0],["Risk Cezası",detail.signal.risk_penalty??0],["Final Skor",detail.signal.final_score??0]].map(([label,value])=><div className="stat" key={String(label)}><span>{label}</span><b className={Number(value)>0?"positive":Number(value)<0?"negative":""}>{Number(value).toFixed(1)}</b></div>)}
         </div></div>
         <div className="card"><div className="card-header"><h2><TrendingUp size={15} color="var(--green)"/> Sinyal Nedenleri · Neden bu sinyal geldi?</h2></div><div className="panel-body reason-list">{detail.signal.reasons.map(reason=><div className="reason" key={reason}><Check size={14}/>{reason}</div>)}</div></div>
+        <div className="card"><div className="card-header"><h2><Zap size={15}/> Hızlı Alarm Kur</h2></div><div className="panel-body heading-actions" style={{flexWrap:"wrap"}}>{[["PRICE_ABOVE","Fiyat alarmı kur"],["RSI_ABOVE","RSI alarmı kur"],["SIGNAL_CHANGED","Sinyal değişince bildir"],["VOLUME_SPIKE","Hacim artışı bildir"],["SUPPORT_BROKEN","Destek kırılırsa bildir"],["RESISTANCE_BROKEN","Direnç aşılırsa bildir"]].map(([type,label])=><a className="btn" key={type} href={`/alerts?symbol=${upper}&type=${type}`}>{label}</a>)}</div></div>
         <div className="card"><div className="card-header"><h2><Activity size={15} color="var(--amber)"/> Risk Değerlendirmesi</h2></div><div className="panel-body reason-list">{detail.signal.risk_factors.map(reason=><div className="reason risk-reason" key={reason}><Activity size={14}/>{reason}</div>)}</div></div>
         <div className="card"><div className="card-header"><h2><Target size={15} color="var(--amber)"/> Geçersizleşme Koşulları</h2></div><div className="panel-body reason-list">{detail.signal.invalidations.map(reason=><div className="reason risk-reason" key={reason}><Target size={14}/>{reason}</div>)}</div></div>
         <div className="card"><div className="card-header"><h2><Target size={15}/> Destek / Direnç Seviyeleri</h2></div><div className="panel-body reason-list">
@@ -74,7 +90,7 @@ export default function StockDetailPage() {
           {(detail.levels.resistances??[]).map(level=><div className="reason risk-reason" key={`r-${level.price}`}><Target size={14}/><b>Direnç ₺{level.price}</b><span style={{marginLeft:"auto"}}>{level.strength} · {level.touch_count} temas · +%{level.distance_percent}</span></div>)}
         </div></div>
         <div className="card"><div className="card-header"><h2><Clock3 size={15}/> Geçmiş Sinyaller</h2><span className="updated">{history.length} kayıt</span></div>{history.length?<div className="table-wrap"><table className="table"><thead><tr><th>Tarih</th><th>Sinyal</th><th>Güven</th><th>Final Skor</th><th>Risk</th></tr></thead><tbody>{history.map((item,index)=><tr key={`${item.created_at}-${index}`}><td>{new Date(item.created_at).toLocaleString("tr-TR")}</td><td>{item.signal}</td><td>%{Math.round(item.confidence*100)}</td><td>{item.final_score}</td><td>{item.risk}</td></tr>)}</tbody></table></div>:<div className="empty-state"><b>Henüz geçmiş sinyal yok</b><p>Yeni sinyaller üretildikçe burada saklanacak.</p></div>}</div>
-        <div className="card market-comment"><div><span className="spark"><BarChart3 size={15}/></span><span><h3>Mini Backtest Özeti</h3><small>Profesyonel test ekranı</small></span></div><p>Bu sinyali geçmiş veride komisyon, slippage ve risk kurallarıyla ölçmek için gelişmiş backtest ekranını kullanın.</p><Link className="btn" href={`/backtest?symbol=${upper}`} style={{marginTop:12}}>Backtest&apos;e Git</Link></div>
+        <div className="card market-comment"><div><span className="spark"><BarChart3 size={15}/></span><span><h3>Mini Backtest Özeti</h3><small>Profesyonel test ekranı</small></span></div><p>Bu sinyali geçmiş veride komisyon, slippage ve risk kurallarıyla ölçmek veya portföydeki olası etkisini sanal işlem modunda görmek için aşağıdaki aksiyonları kullanın.</p><div className="heading-actions" style={{marginTop:12}}><Link className="btn" href={`/backtest?symbol=${upper}`}>Backtest sonucu gör</Link><Link className="btn" href={`/paper-trading?symbol=${upper}&side=${detail.signal.signal==="SELL"?"SELL":"BUY"}`}>Sanal emir oluştur</Link></div><small style={{display:"block",marginTop:10,color:"var(--muted)"}}>Risk analizi: {detail.signal.risk} · Portföyde varsa etkisi paper trading ekranında simüle edilir.</small></div>
       </div>
     </div>
     <Disclaimer/>

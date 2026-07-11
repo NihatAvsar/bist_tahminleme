@@ -38,3 +38,52 @@ export interface OHLCVResponse {
   is_delayed: boolean;
   currency: string;
 }
+
+export type PaperOrderSide = "BUY" | "SELL";
+export type PaperOrderType = "MARKET" | "LIMIT" | "STOP_LOSS" | "TAKE_PROFIT";
+export type PaperOrderStatus = "PENDING" | "FILLED" | "PARTIALLY_FILLED" | "CANCELLED" | "REJECTED";
+
+export interface PaperAccount {
+  id: number;
+  user_id: number;
+  initial_cash: number;
+  cash_balance: number;
+  equity: number;
+  realized_pnl: number;
+  unrealized_pnl: number;
+  currency: "TRY";
+  positions_value: number;
+  total_equity: number;
+  profit_loss: number;
+}
+
+export interface PaperOrder {
+  id: number;
+  account_id: number;
+  symbol: string;
+  side: PaperOrderSide;
+  order_type: PaperOrderType;
+  quantity: number;
+  price: number;
+  stop_price?: number | null;
+  limit_price?: number | null;
+  status: PaperOrderStatus;
+  filled_price?: number | null;
+  filled_quantity: number;
+  commission: number;
+  slippage: number;
+  reject_reason?: string | null;
+}
+
+export interface PaperPosition {
+  id: number;
+  account_id: number;
+  symbol: string;
+  quantity: number;
+  average_price: number;
+  current_price: number;
+  market_value: number;
+  unrealized_pnl: number;
+  unrealized_pnl_percent: number;
+  realized_pnl: number;
+}

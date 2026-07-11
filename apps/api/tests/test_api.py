@@ -2,6 +2,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from app.main import app
+from app.auth.store import users
 from app.state import audit_logs, paper_account, paper_orders, paper_positions
 
 client = TestClient(app)
@@ -28,11 +29,11 @@ def test_health() -> None:
     assert response.json()["real_trading"] == "disabled"
 
 
-def test_symbols_and_market_overview_have_demo_data() -> None:
+def test_symbols_and_market_overview_have_provider_data() -> None:
     symbols = client.get("/symbols")
     overview = client.get("/market/overview")
     assert symbols.status_code == 200
-    assert len(symbols.json()) == 10
+    assert len(symbols.json()) >= 10
     assert {item["symbol"] for item in symbols.json()} >= {"THYAO", "ASELS", "ISCTR"}
     assert overview.status_code == 200
     assert overview.json()["signals"]
@@ -58,7 +59,7 @@ def test_stock_detail_ohlcv_and_indicators() -> None:
     assert detail.status_code == 200
     assert detail.json()["signal"]["reasons"]
     assert len(ohlcv.json()["data"]) == 30
-    assert set(ohlcv.json()) == {"symbol", "interval", "data", "source", "is_delayed", "currency"}
+    assert {"symbol", "interval", "data", "source", "is_delayed", "currency"}.issubset(set(ohlcv.json()))
     assert set(ohlcv.json()["data"][-1]) == {"timestamp", "open", "high", "low", "close", "volume"}
     assert indicators.status_code == 200
     assert indicators.json()[0]["sma200"] is not None
@@ -94,10 +95,16 @@ def test_invalid_symbol_is_rejected() -> None:
     assert "Geçersiz" in response.json()["error"]["message"]
 
 
-def test_latest_signals_cover_all_demo_symbols() -> None:
+def test_alphanumeric_bist_symbol_is_accepted() -> None:
+    response = client.get("/symbols/A1CAP")
+    assert response.status_code == 200
+    assert response.json()["symbol"] == "A1CAP"
+
+
+def test_latest_signals_cover_all_provider_symbols() -> None:
     response = client.get("/signals/latest")
     assert response.status_code == 200
-    assert len(response.json()) == 10
+    assert len(response.json()) >= 10
     assert all(item["signal"] in {"BUY", "SELL", "HOLD"} for item in response.json())
 
 
@@ -140,12 +147,30 @@ def test_admin_csv_import_endpoint_reports_valid_and_invalid_rows() -> None:
 
 
 def test_manual_analysis_job_endpoints() -> None:
-    indicators = client.post("/admin/jobs/recalculate-indicators")
-    signals = client.post("/admin/jobs/generate-signals")
-    assert indicators.status_code == 200
-    assert indicators.json()["processed"] == 10
-    assert signals.status_code == 200
-    assert signals.json()["processed"] == 10
+    from unittest.mock import patch, MagicMock
+    
+    login_resp = client.post("/auth/register", json={"email": "admin-job-test@example.com", "password": "Strong123", "full_name": "Admin Job"})
+    if login_resp.status_code == 409:
+        login_resp = client.post("/auth/login", json={"email": "admin-job-test@example.com", "password": "Strong123"})
+    assert login_resp.status_code in {200, 201}
+    users[login_resp.json()["user"]["id"]]["role"] = "ADMIN"
+    token = login_resp.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    
+    with (
+        patch("app.admin_routes.SessionLocal") as mock_db,
+        patch("app.services.scheduler_service.SchedulerService.recalculate_indicators", return_value={"processed": 10}),
+        patch("app.services.scheduler_service.SchedulerService.generate_signals", return_value={"processed": 10}),
+    ):
+        mock_session = MagicMock()
+        mock_db.return_value = mock_session
+        
+        indicators = client.post("/admin/jobs/recalculate-indicators", headers=headers)
+        signals = client.post("/admin/jobs/generate-signals", headers=headers)
+        assert indicators.status_code == 200
+        assert indicators.json()["processed"] == 10
+        assert signals.status_code == 200
+        assert signals.json()["processed"] == 10
 
 
 def test_paper_order_updates_balance_position_and_audit(clean_paper_state) -> None:

@@ -4,34 +4,39 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("next/navigation", () => ({
   useParams: () => ({ symbol: "THYAO" }),
+  usePathname: () => "/dashboard",
 }));
 
 import DashboardPage from "./dashboard/page";
 import StockDetailPage from "./stocks/[symbol]/page";
 import BacktestPage from "./backtest/page";
+import PaperTradingPage from "./paper-trading/page";
+import SignalsPage from "./signals/page";
+import LoginPage from "./login/page";
+import RegisterPage from "./register/page";
+import AdminPage from "./admin/page";
+import AlertsPage from "./alerts/page";
+import { AuthProvider } from "@/lib/auth";
+import { Sidebar } from "@/components/Sidebar";
 import { BacktestResultSummary, type BacktestResult as Result } from "@/components/BacktestResultSummary";
+import { DataSourceBadge } from "@/components/DataSourceBadge";
+import { ProviderStatusCard } from "@/components/ProviderStatusCard";
 
 describe("temel sayfa render testleri", () => {
-  it("dashboard demo veriyle boş kalmadan render olur", () => {
+  it("dashboard veri yokken temel iskeleti render eder", () => {
     const html = renderToStaticMarkup(<DashboardPage />);
     expect(html).toContain("Piyasa Genel Bakış");
     expect(html).toContain("BIST 100");
     expect(html).toContain("Öne Çıkan Model Sinyalleri");
-    expect(html).toContain("THYAO");
     expect(html).toContain("Veri Kaynağı");
-    expect(html).toContain("gerçek piyasa verisi değildir");
+    expect(html).toContain("WatchlistSignalsWidget");
+    expect(html).toContain("RecentAlertsWidget");
   });
 
   it("hisse detay ekranı grafik, indikatör ve sinyal kartını render eder", () => {
     const html = renderToStaticMarkup(<StockDetailPage />);
-    expect(html).toContain("THYAO");
-    expect(html).toContain("Fiyat Grafiği");
-    expect(html).toContain("Teknik Göstergeler");
-    expect(html).toContain("MODEL SİNYALİ");
-    expect(html).toContain("Geçersizleşme Koşulları");
-    expect(html).toContain("Risk Değerlendirmesi");
-    expect(html).toContain("Demo / Mock Data");
-    expect(html).toContain("Sinyal Nedenleri");
+    expect(html).toContain("Gerçek veriler yükleniyor");
+    expect(html).not.toContain("Mock Data");
   });
 
   it("gelişmiş backtest formunu render eder", () => {
@@ -54,5 +59,60 @@ describe("temel sayfa render testleri", () => {
     expect(html).toContain("%12.50");
     expect(html).toContain("Profit Factor");
     expect(html).toContain("Sharpe-benzeri");
+  });
+
+  it("paper trading sayfası order form, pozisyon tablosu, performans ve journal alanlarını render eder", () => {
+    const html = renderToStaticMarkup(<PaperTradingPage />);
+    expect(html).toContain("Sanal İşlem / Paper Trading");
+    expect(html).toContain("Yeni Sanal Emir");
+    expect(html).toContain("Açık Pozisyonlar");
+    expect(html).toContain("Performans Metrikleri");
+    expect(html).toContain("Trade Journal");
+    expect(html).toContain("Bu ekranda gerçek emir gönderilmez");
+  });
+
+  it("sinyal sayfası veri gelene kadar yükleniyor durumunu render eder", () => {
+    const html = renderToStaticMarkup(<SignalsPage />);
+    expect(html).toContain("Model Sinyalleri");
+    expect(html).toContain("Sinyaller hesaplanıyor");
+  });
+
+  it("login ve register sayfalarını render eder", () => {
+    const login = renderToStaticMarkup(<AuthProvider><LoginPage /></AuthProvider>);
+    const register = renderToStaticMarkup(<AuthProvider><RegisterPage /></AuthProvider>);
+    expect(login).toContain("Giriş yap");
+    expect(login).not.toContain("@bistanaliz.local");
+    expect(register).toContain("Kayıt ol");
+    expect(register).toContain("Şifre tekrar");
+  });
+
+  it("sidebar ve admin protected ekranı render eder", () => {
+    const sidebar = renderToStaticMarkup(<Sidebar open={false} onClose={() => {}} isAdmin />);
+    const admin = renderToStaticMarkup(<AuthProvider><AdminPage /></AuthProvider>);
+    expect(sidebar).toContain("Admin Panel");
+    expect(sidebar).not.toContain("Logout");
+    expect(admin).toContain("Yükleniyor");
+  });
+
+  it("alerts sayfası form, liste, bildirim ve empty state render eder", () => {
+    const html = renderToStaticMarkup(<AuthProvider><AlertsPage /></AuthProvider>);
+    expect(html).toContain("Yükleniyor");
+  });
+
+  it("DataSourceBadge veri kaynaklarını render eder", () => {
+    const htmlMock = renderToStaticMarkup(<DataSourceBadge meta={{ source: "mock" }} />);
+    const htmlReal = renderToStaticMarkup(<DataSourceBadge meta={{ source: "real", provider: "finnet", is_delayed: true, delay_minutes: 15 }} />);
+    expect(htmlMock).toContain("GEÇERSİZ KAYNAK");
+    expect(htmlReal).toContain("GECİKMELİ");
+    expect(htmlReal).toContain("FINNET");
+  });
+
+  it("ProviderStatusCard sağlayıcı durum bilgilerini render eder", () => {
+    const status = { provider: "real", real_provider: "custom", configured: true, is_delayed: true, delay_minutes: 15, symbols: 10 };
+    const html = renderToStaticMarkup(<ProviderStatusCard status={status} />);
+    expect(html).toContain("Veri Sağlayıcı Durumu");
+    expect(html).toContain("custom");
+    expect(html).toContain("15 dk gecikmeli");
+    expect(html).toContain("10");
   });
 });

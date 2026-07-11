@@ -1,7 +1,10 @@
 from datetime import date, datetime, timedelta
 
+import pytest
+
 from app.core.config import Settings
 from app.data_providers.csv_provider import CSVDataProvider
+from app.data_providers.exceptions import DataProviderError
 from app.data_providers.mock_provider import MockDataProvider
 from app.data_providers.provider_factory import create_data_provider
 from app.services.analysis_service import AnalysisService
@@ -32,16 +35,15 @@ def test_mock_provider_ohlcv_has_metadata_and_valid_rows() -> None:
     assert all(row.high >= row.low and row.close > 0 and row.volume >= 0 for row in response.data)
 
 
-def test_provider_factory_falls_back_when_external_config_missing() -> None:
+def test_provider_factory_rejects_non_real_provider() -> None:
     settings = Settings(
         data_provider="external",
         external_api_base_url=None,
         external_api_key=None,
         redis_cache_enabled=False,
     )
-    provider = create_data_provider(settings)
-    assert isinstance(provider, MockDataProvider)
-    assert provider.provider_name == "mock"
+    with pytest.raises(DataProviderError):
+        create_data_provider(settings)
 
 
 def test_data_quality_reports_invalid_duplicate_and_jump() -> None:
@@ -95,6 +97,25 @@ def test_market_data_service_uses_quote_cache() -> None:
     second = service.get_latest_quote("THYAO")
     assert first == second
     assert calls["count"] == 1
+
+
+def test_force_refresh_bypasses_quote_cache() -> None:
+    provider = MockDataProvider()
+    original = provider.get_latest_quote
+    calls = {"count": 0}
+
+    def counted(symbol: str):
+        calls["count"] += 1
+        return original(symbol)
+
+    provider.get_latest_quote = counted  # type: ignore[method-assign]
+    service = MarketDataService(provider, InMemoryCache())
+
+    service.get_latest_quote("THYAO")
+    service.get_latest_quote("THYAO")
+    service.get_latest_quote("THYAO", force_refresh=True)
+
+    assert calls["count"] == 2
 
 
 def test_signal_engine_is_provider_independent_with_csv(tmp_path) -> None:

@@ -4,17 +4,21 @@ import logging
 from datetime import date, datetime
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.admin_routes import create_admin_router
+from app.alerts.routes import create_alerts_router
+from app.auth.routes import router as auth_router
+from app.auth.dependencies import CurrentUser, get_optional_user
 from app.core.config import DISCLAIMER, get_settings
 from app.analysis.support_resistance import calculate_support_resistance
 from app.backtesting.engine import ProfessionalBacktestEngine
 from app.data_providers import get_data_provider
 from app.data_providers.exceptions import DataProviderError, SymbolNotFoundError
-from app.schemas import BacktestCompareRequest, BacktestRequest, PaperOrderCreate, PortfolioCreate, PortfolioUpdate, WatchlistCreate, normalize_symbol
+from app.schemas import BacktestCompareRequest, BacktestRequest, PortfolioCreate, PortfolioUpdate, WatchlistCreate, normalize_symbol
 from app.services.analysis_service import AnalysisService
 from app.services.cache_service import get_cache_backend
 from app.services.csv_import_service import CSVImportService
@@ -25,7 +29,8 @@ from app.services.market_data_service import MarketDataService
 from app.services.scheduler_service import SchedulerService
 from app.services.indicators import support_resistance
 from app.services.symbol_repository import ResilientSymbolRepository
-from app.state import audit_logs, paper_account, paper_orders, paper_positions, portfolio, watchlist
+from app.state import portfolio, watchlist
+from app.trading.routes import create_paper_trading_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logger = logging.getLogger("bist-pusula")
@@ -50,16 +55,24 @@ backtest_engine = ProfessionalBacktestEngine()
 app = FastAPI(
     title=settings.app_name,
     version="0.3.0",
-    description="Borsa İstanbul için eğitim ve analiz amaçlı demo API.",
+    description="Borsa İstanbul için gerçek piyasa verisine dayalı analiz API'si.",
 )
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[origin.strip() for origin in settings.cors_origins.split(",")],
+    allow_origins=[origin.strip() for origin in (settings.cors_allowed_origins or settings.cors_origins).split(",")],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return response
 
 @app.exception_handler(RequestValidationError)
 async def validation_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
@@ -146,6 +159,19 @@ def parse_symbol(symbol: str) -> str:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+app.include_router(auth_router)
+app.include_router(create_admin_router(market_data, provider, analysis, ingestion))
+app.include_router(create_alerts_router(market_data, analysis))
+app.include_router(
+    create_paper_trading_router(
+        require_symbol=require_symbol,
+        latest_price=lambda symbol: market_data.get_latest_quote(symbol).price,
+        get_signal=lambda symbol: analysis.get_signal(symbol),
+        market_data=market_data,
+    )
+)
+
+
 @app.get("/health")
 def health() -> dict[str, Any]:
     return {
@@ -181,21 +207,44 @@ def sync_symbols() -> dict[str, Any]:
 
 
 @app.get("/market/overview")
-def market_overview() -> dict[str, Any]:
-    overview = market_data.get_market_overview().model_dump(mode="json")
+def market_overview(
+    scan_limit: int = Query(default=80, ge=10, le=500),
+    refresh: bool = Query(default=False),
+) -> dict[str, Any]:
+    overview = market_data.get_market_overview(force_refresh=refresh).model_dump(mode="json")
+    profiles = market_data.get_symbols(active_only=True)[:scan_limit]
+    symbols = [p.symbol for p in profiles]
+    
+    # Batch fetch quotes
+    bulk_quotes = market_data.get_bulk_quotes(symbols, force_refresh=refresh)
     items = []
-    for profile in market_data.get_symbols(active_only=True):
-        quote = market_data.get_latest_quote(profile.symbol)
-        signal = analysis.get_signal(profile.symbol)
-        items.append(
-            {
+    
+    for profile in profiles:
+        quote = bulk_quotes.get(profile.symbol)
+        if quote is None:
+            continue
+        try:
+            # Try getting cached signal, otherwise return a default to avoid blocking
+            key = f"analysis:signal:{profile.symbol.upper()}:1d"
+            cached_sig = cache.get(key)
+            if cached_sig:
+                signal_data = cached_sig
+            else:
+                signal_data = {
+                    "signal": "HOLD",
+                    "confidence": 0.50,
+                    "risk": "LOW"
+                }
+            items.append({
                 **profile.model_dump(mode="json"),
                 **quote.model_dump(mode="json"),
-                "signal": signal["signal"],
-                "confidence": signal["confidence"],
-                "risk": signal["risk"],
-            }
-        )
+                "signal": signal_data["signal"],
+                "confidence": signal_data["confidence"],
+                "risk": signal_data["risk"],
+            })
+        except Exception as e:
+            logger.warning("Error processing overview for %s: %s", profile.symbol, e)
+
     lookup = {item["symbol"]: item for item in items}
     for key in ("top_gainers", "top_losers", "volume_leaders"):
         overview[key] = [lookup.get(item["symbol"], item) for item in overview[key]]
@@ -263,26 +312,110 @@ def stock_indicators(symbol: str, limit: int = Query(default=180, ge=1, le=520))
 
 
 @app.get("/stocks/{symbol}/signal")
-def stock_signal(symbol: str) -> dict[str, Any]:
+def stock_signal(
+    symbol: str,
+    timeframe: str = Query(default="1D", pattern=r"^(1H|1D|1W)$"),
+) -> dict[str, Any]:
     symbol = require_symbol(symbol)
-    signal = analysis.get_signal(symbol)
-    logger.info("Sinyal üretildi symbol=%s signal=%s confidence=%s", symbol, signal["signal"], signal["confidence"])
+    signal = analysis.get_signal(symbol, timeframe=timeframe)
+    logger.info("Sinyal üretildi symbol=%s timeframe=%s signal=%s confidence=%s", symbol, timeframe, signal["signal"], signal["confidence"])
     return signal
 
 
-@app.get("/signals/latest")
-def latest_signals() -> list[dict[str, Any]]:
+@app.get("/stocks/{symbol}/signals/timeframes")
+def stock_timeframe_signals(
+    symbol: str,
+    refresh: bool = Query(default=False),
+) -> dict[str, Any]:
+    symbol = require_symbol(symbol)
+    return analysis.get_multi_timeframe_signals(symbol, force=refresh)
+
+
+def _latest_signals(limit: int = 80) -> list[dict[str, Any]]:
+    profiles = market_data.get_symbols(active_only=True)[:limit]
+    symbols = [p.symbol for p in profiles]
+    
+    # Fetch all quotes in one batch call
+    bulk_quotes = market_data.get_bulk_quotes(symbols)
+    
     result = []
-    for item in market_data.get_symbols(active_only=True):
-        symbol = item.symbol
-        result.append(
-            {
-                **item.model_dump(mode="json"),
-                **market_data.get_latest_quote(symbol).model_dump(mode="json"),
-                **analysis.get_signal(symbol),
-            }
-        )
-    return sorted(result, key=lambda item: item["confidence"], reverse=True)
+    for profile in profiles:
+        sym = profile.symbol
+        quote = bulk_quotes.get(sym)
+        if quote is None:
+            continue
+        
+        # Try to get cached signal, generate simple one if not available to avoid rate limiting
+        try:
+            # First check if signal is cached
+            key = f"analysis:signal:{sym.upper()}:1d"
+            cached_sig = cache.get(key)
+            if cached_sig:
+                signal = cached_sig
+            else:
+                # Check DB
+                db_history = analysis.signal_history(sym, 1)
+                if db_history:
+                    db_sig = db_history[0]
+                    signal = {
+                        "signal": db_sig["signal"],
+                        "confidence": db_sig["confidence"],
+                        "risk": db_sig["risk"],
+                        "reasons": db_sig["reasons"],
+                        "warnings": db_sig["warnings"],
+                        "invalidations": db_sig["invalidations"],
+                        "rule_score": db_sig["rule_score"],
+                        "ml_score": db_sig["ml_score"],
+                        "risk_penalty": db_sig["risk_penalty"],
+                        "final_score": db_sig["final_score"],
+                        "market_regime": db_sig["market_regime"],
+                        "timeframe": db_sig["timeframe"],
+                        "data_timestamp": db_sig["data_timestamp"],
+                        "model_version": db_sig["model_version"],
+                        "provider_source": db_sig["provider_source"],
+                        "source": db_sig["provider_source"],
+                        "is_delayed": True,
+                        "provider": "yahoo",
+                        "delay_minutes": 15,
+                    }
+                else:
+                    # If not cached, avoid live get_ohlcv fetch inside signals loop to prevent rate limit.
+                    # Generate simple fallback signal based on price change percent.
+                    change_pct = quote.change_percent
+                    if change_pct > 1.5:
+                        sig, conf, risk = "BUY", 0.55 + min(0.35, change_pct / 10.0), "MEDIUM"
+                    elif change_pct < -1.5:
+                        sig, conf, risk = "SELL", 0.55 + min(0.35, abs(change_pct) / 10.0), "MEDIUM"
+                    else:
+                        sig, conf, risk = "HOLD", 0.50, "LOW"
+                    signal = {
+                        "signal": sig, "confidence": conf, "risk": risk,
+                        "reasons": [f"Günlük değişim: %{change_pct:.1f}"],
+                        "warnings": [], "invalidations": [],
+                        "rule_score": 0, "ml_score": 0, "risk_penalty": 0,
+                        "final_score": change_pct, "market_regime": "UNCERTAIN",
+                        "timeframe": "1D", "data_timestamp": quote.timestamp.isoformat(),
+                        "model_version": "fallback-v1", "provider_source": quote.source,
+                        "source": quote.source, "is_delayed": quote.is_delayed,
+                        "provider": quote.provider or "yahoo",
+                        "delay_minutes": quote.delay_minutes or 15,
+                    }
+        except Exception:
+            # Silent fallback
+            continue
+        
+        result.append({
+            **profile.model_dump(mode="json"),
+            **quote.model_dump(mode="json"),
+            **signal,
+        })
+                
+    return sorted(result, key=lambda item: item.get("confidence", 0), reverse=True)
+
+
+@app.get("/signals/latest")
+def latest_signals(limit: int = Query(default=80, ge=1, le=500)) -> list[dict[str, Any]]:
+    return _latest_signals(limit)
 
 
 @app.get("/signals/history")
@@ -296,19 +429,19 @@ def signal_history(
 
 @app.get("/signals/top-buy")
 def top_buy_signals(limit: int = Query(default=10, ge=1, le=50)) -> list[dict[str, Any]]:
-    return [item for item in latest_signals() if item["signal"] == "BUY"][:limit]
+    return [item for item in _latest_signals(80) if item["signal"] == "BUY"][:limit]
 
 
 @app.get("/signals/top-sell")
 def top_sell_signals(limit: int = Query(default=10, ge=1, le=50)) -> list[dict[str, Any]]:
-    return [item for item in latest_signals() if item["signal"] == "SELL"][:limit]
+    return [item for item in _latest_signals(80) if item["signal"] == "SELL"][:limit]
 
 
 @app.get("/signals/high-confidence")
 def high_confidence_signals(
     threshold: float = Query(default=0.7, ge=0.5, le=0.95),
 ) -> list[dict[str, Any]]:
-    return [item for item in latest_signals() if item["confidence"] >= threshold]
+    return [item for item in _latest_signals(80) if item["confidence"] >= threshold]
 
 
 @app.post("/signals/generate/{symbol}")
@@ -338,10 +471,34 @@ def backtest(payload: BacktestRequest) -> dict[str, Any]:
         symbol,
         start_date=payload.start_date,
         end_date=payload.end_date,
+        source_type=payload.data_source,
     )
+    if not rows or (payload.data_source == "database_real" and len(rows) < 220):
+        raise HTTPException(
+            status_code=400,
+            detail="Bu tarih aralığı için gerçek veri bulunamadı. Admin panelden OHLCV sync çalıştırabilirsiniz."
+        )
     if len(rows) < 220:
         raise HTTPException(status_code=400, detail="Backtest için en az 220 işlem günü gerekir")
-    return backtest_engine.run(
+
+    # Missing days calculation
+    missing_data_warnings = []
+    first_d = date.fromisoformat(rows[0]["time"]) if rows else None
+    last_d = date.fromisoformat(rows[-1]["time"]) if rows else None
+    if first_d and last_d:
+        from app.market.calendar import calendar as market_cal
+        expected = market_cal.get_trading_days(first_d, last_d)
+        present = {date.fromisoformat(r["time"]) for r in rows}
+        missing = [d.isoformat() for d in expected if d not in present]
+        if missing:
+            missing_str = ", ".join(missing[:5])
+            if len(missing) > 5:
+                missing_str += f" ve diğer {len(missing) - 5} gün"
+            missing_data_warnings.append(
+                f"Tarih aralığında eksik işlem günleri saptandı: {missing_str}."
+            )
+
+    res = backtest_engine.run(
         symbol,
         rows,
         initial_cash=payload.initial_cash,
@@ -353,6 +510,14 @@ def backtest(payload: BacktestRequest) -> dict[str, Any]:
         strategy_type=payload.strategy_type,
         timeframe=payload.timeframe,
     )
+    res.update(
+        data_source=payload.data_source,
+        provider=market_data.provider_name,
+        missing_data_warnings=missing_data_warnings,
+        first_data_timestamp=rows[0]["time"] if rows else None,
+        last_data_timestamp=rows[-1]["time"] if rows else None,
+    )
+    return res
 
 
 @app.post("/backtest/compare")
@@ -362,10 +527,34 @@ def compare_backtests(payload: BacktestCompareRequest) -> dict[str, Any]:
         symbol,
         start_date=payload.start_date,
         end_date=payload.end_date,
+        source_type=payload.data_source,
     )
+    if not rows or (payload.data_source == "database_real" and len(rows) < 220):
+        raise HTTPException(
+            status_code=400,
+            detail="Bu tarih aralığı için gerçek veri bulunamadı. Admin panelden OHLCV sync çalıştırabilirsiniz."
+        )
     if len(rows) < 220:
         raise HTTPException(status_code=400, detail="Karşılaştırma için en az 220 işlem günü gerekir")
-    return backtest_engine.compare(
+
+    # Missing days calculation
+    missing_data_warnings = []
+    first_d = date.fromisoformat(rows[0]["time"]) if rows else None
+    last_d = date.fromisoformat(rows[-1]["time"]) if rows else None
+    if first_d and last_d:
+        from app.market.calendar import calendar as market_cal
+        expected = market_cal.get_trading_days(first_d, last_d)
+        present = {date.fromisoformat(r["time"]) for r in rows}
+        missing = [d.isoformat() for d in expected if d not in present]
+        if missing:
+            missing_str = ", ".join(missing[:5])
+            if len(missing) > 5:
+                missing_str += f" ve diğer {len(missing) - 5} gün"
+            missing_data_warnings.append(
+                f"Tarih aralığında eksik işlem günleri saptandı: {missing_str}."
+            )
+
+    res = backtest_engine.compare(
         symbol,
         rows,
         strategies=list(dict.fromkeys(payload.strategies)),
@@ -377,34 +566,104 @@ def compare_backtests(payload: BacktestCompareRequest) -> dict[str, Any]:
         max_position_percent=payload.max_position_percent,
         timeframe=payload.timeframe,
     )
+    res.update(
+        data_source=payload.data_source,
+        provider=market_data.provider_name,
+        missing_data_warnings=missing_data_warnings,
+        first_data_timestamp=rows[0]["time"] if rows else None,
+        last_data_timestamp=rows[-1]["time"] if rows else None,
+    )
+    return res
+
+
+@app.get("/stocks/quotes/bulk")
+def get_bulk_quotes_route(
+    symbols: str = Query(...),
+    refresh: bool = Query(default=False),
+) -> list[dict[str, Any]]:
+    sym_list = [s.strip().upper() for s in symbols.split(",") if s.strip()]
+    quotes = market_data.get_bulk_quotes(sym_list, force_refresh=refresh)
+    result = []
+    for sym in sym_list:
+        quote = quotes.get(sym)
+        if quote:
+            sig = "HOLD"
+            conf = 0.5
+            try:
+                # 1. Check cache
+                key = f"analysis:signal:{sym}:1d"
+                cached_sig = cache.get(key)
+                if cached_sig:
+                    sig = cached_sig["signal"]
+                    conf = cached_sig["confidence"]
+                else:
+                    # 2. Check DB
+                    db_history = analysis.signal_history(sym, 1)
+                    if db_history:
+                        sig = db_history[0]["signal"]
+                        conf = db_history[0]["confidence"]
+                    else:
+                        # 3. Fallback heuristic based on price change
+                        change_pct = quote.change_percent
+                        if change_pct > 1.5:
+                            sig = "BUY"
+                            conf = 0.55 + min(0.35, change_pct / 10.0)
+                        elif change_pct < -1.5:
+                            sig = "SELL"
+                            conf = 0.55 + min(0.35, abs(change_pct) / 10.0)
+                        else:
+                            sig = "HOLD"
+                            conf = 0.50
+            except Exception:
+                change_pct = quote.change_percent
+                if change_pct > 1.5:
+                    sig, conf = "BUY", 0.55
+                elif change_pct < -1.5:
+                    sig, conf = "SELL", 0.55
+                else:
+                    sig, conf = "HOLD", 0.50
+            
+            result.append({
+                **quote.model_dump(mode="json"),
+                "signal": sig,
+                "confidence": conf
+            })
+    return result
 
 
 @app.get("/watchlist")
-def get_watchlist() -> list[dict[str, Any]]:
+def get_watchlist(
+    refresh: bool = Query(default=False),
+    current_user: CurrentUser = Depends(get_optional_user),
+) -> list[dict[str, Any]]:
     return [
         {
             **item,
-            **market_data.get_latest_quote(item["symbol"]).model_dump(mode="json"),
+            **market_data.get_latest_quote(
+                item["symbol"],
+                force_refresh=refresh,
+            ).model_dump(mode="json"),
             "model_signal": analysis.get_signal(item["symbol"])["signal"],
         }
         for item in watchlist
+        if item.get("user_id", 1) == current_user.id
     ]
 
 
 @app.post("/watchlist", status_code=201)
-def add_watchlist(payload: WatchlistCreate) -> dict[str, Any]:
+def add_watchlist(payload: WatchlistCreate, current_user: CurrentUser = Depends(get_optional_user)) -> dict[str, Any]:
     require_symbol(payload.symbol)
-    if any(item["symbol"] == payload.symbol for item in watchlist):
+    if any(item["symbol"] == payload.symbol and item.get("user_id", 1) == current_user.id for item in watchlist):
         raise HTTPException(status_code=409, detail="Sembol takip listesinde zaten var")
-    item = payload.model_dump()
+    item = {"user_id": current_user.id, **payload.model_dump()}
     watchlist.append(item)
     return item
 
 
 @app.delete("/watchlist/{symbol}")
-def delete_watchlist(symbol: str) -> dict[str, str]:
+def delete_watchlist(symbol: str, current_user: CurrentUser = Depends(get_optional_user)) -> dict[str, str]:
     symbol = parse_symbol(symbol)
-    index = next((i for i, item in enumerate(watchlist) if item["symbol"] == symbol), None)
+    index = next((i for i, item in enumerate(watchlist) if item["symbol"] == symbol and item.get("user_id", 1) == current_user.id), None)
     if index is None:
         raise HTTPException(status_code=404, detail="Takip kaydı bulunamadı")
     watchlist.pop(index)
@@ -412,44 +671,79 @@ def delete_watchlist(symbol: str) -> dict[str, str]:
 
 
 def portfolio_item(item: dict[str, Any]) -> dict[str, Any]:
-    quote = market_data.get_latest_quote(item["symbol"])
-    current_value = quote.price * item["quantity"]
+    try:
+        quote = market_data.get_latest_quote(item["symbol"])
+        price = quote.price
+    except Exception:
+        price = item.get("average_cost", 0)
+        
+    current_value = price * item["quantity"]
     cost = item["average_cost"] * item["quantity"]
+    
+    try:
+        # Check cache directly to avoid external chart downloads
+        key = f"analysis:signal:{item['symbol'].upper()}:1d"
+        cached_sig = cache.get(key)
+        sig = cached_sig["signal"] if cached_sig else "HOLD"
+    except Exception:
+        sig = "HOLD"
+        
     return {
         **item,
-        "current_price": quote.price,
+        "current_price": price,
         "current_value": round(current_value, 2),
         "profit_loss": round(current_value - cost, 2),
-        "return_percent": round((current_value / cost - 1) * 100, 2),
-        "signal": analysis.get_signal(item["symbol"])["signal"],
+        "return_percent": round((current_value / cost - 1) * 100, 2) if cost else 0,
+        "signal": sig,
     }
 
 
 @app.get("/portfolio")
-def get_portfolio() -> dict[str, Any]:
-    positions = [portfolio_item(item) for item in portfolio]
-    total = sum(item["current_value"] for item in positions)
-    return {
-        "total_value": round(total, 2),
-        "total_cost": round(sum(item["average_cost"] * item["quantity"] for item in portfolio), 2),
-        "day_change": round(sum(market_data.get_latest_quote(item["symbol"]).change * item["quantity"] for item in portfolio), 2),
-        "positions": [{**item, "weight": round(item["current_value"] / total * 100, 1) if total else 0} for item in positions],
-        "concentration_risk": "YÜKSEK" if any(item["current_value"] / total > 0.5 for item in positions) else "ORTA",
-        "disclaimer": DISCLAIMER,
-    }
+def get_portfolio(current_user: CurrentUser = Depends(get_optional_user)) -> dict[str, Any]:
+    try:
+        user_portfolio = [item for item in portfolio if item.get("user_id", 1) == current_user.id]
+        positions = [portfolio_item(item) for item in user_portfolio]
+        total = sum(item["current_value"] for item in positions)
+        
+        day_change = 0
+        for item in user_portfolio:
+            try:
+                day_change += market_data.get_latest_quote(item["symbol"]).change * item["quantity"]
+            except Exception:
+                pass
+                
+        return {
+            "total_value": round(total, 2),
+            "total_cost": round(sum(item["average_cost"] * item["quantity"] for item in user_portfolio), 2),
+            "day_change": round(day_change, 2),
+            "positions": [{**item, "weight": round(item["current_value"] / total * 100, 1) if total else 0} for item in positions],
+            "concentration_risk": "YÜKSEK" if any(item["current_value"] / total > 0.5 for item in positions) else "ORTA",
+            "disclaimer": DISCLAIMER,
+        }
+    except Exception as e:
+        logger.error("Error in get_portfolio: %s", e)
+        # Safe fallback response to prevent frontend crash
+        return {
+            "total_value": 0,
+            "total_cost": 0,
+            "day_change": 0,
+            "positions": [],
+            "concentration_risk": "DÜŞÜK",
+            "disclaimer": DISCLAIMER,
+        }
 
 
 @app.post("/portfolio/positions", status_code=201)
-def add_portfolio_position(payload: PortfolioCreate) -> dict[str, Any]:
+def add_portfolio_position(payload: PortfolioCreate, current_user: CurrentUser = Depends(get_optional_user)) -> dict[str, Any]:
     require_symbol(payload.symbol)
-    item = {"id": max((row["id"] for row in portfolio), default=0) + 1, **payload.model_dump(mode="json")}
+    item = {"id": max((row["id"] for row in portfolio), default=0) + 1, "user_id": current_user.id, **payload.model_dump(mode="json")}
     portfolio.append(item)
     return portfolio_item(item)
 
 
 @app.put("/portfolio/positions/{position_id}")
-def update_portfolio_position(position_id: int, payload: PortfolioUpdate) -> dict[str, Any]:
-    item = next((row for row in portfolio if row["id"] == position_id), None)
+def update_portfolio_position(position_id: int, payload: PortfolioUpdate, current_user: CurrentUser = Depends(get_optional_user)) -> dict[str, Any]:
+    item = next((row for row in portfolio if row["id"] == position_id and row.get("user_id", 1) == current_user.id), None)
     if not item:
         raise HTTPException(status_code=404, detail="Pozisyon bulunamadı")
     item.update(payload.model_dump())
@@ -457,15 +751,15 @@ def update_portfolio_position(position_id: int, payload: PortfolioUpdate) -> dic
 
 
 @app.delete("/portfolio/positions/{position_id}")
-def delete_portfolio_position(position_id: int) -> dict[str, Any]:
-    index = next((i for i, row in enumerate(portfolio) if row["id"] == position_id), None)
+def delete_portfolio_position(position_id: int, current_user: CurrentUser = Depends(get_optional_user)) -> dict[str, Any]:
+    index = next((i for i, row in enumerate(portfolio) if row["id"] == position_id and row.get("user_id", 1) == current_user.id), None)
     if index is None:
         raise HTTPException(status_code=404, detail="Pozisyon bulunamadı")
     portfolio.pop(index)
     return {"status": "deleted", "id": position_id}
 
 
-@app.get("/paper-trading/account")
+# Legacy MVP paper endpoints are intentionally disabled; new endpoints live in app.trading.routes.
 def get_paper_account() -> dict[str, Any]:
     positions_value = sum(position["quantity"] * market_data.get_latest_quote(symbol).price for symbol, position in paper_positions.items())
     equity = paper_account["cash_balance"] + positions_value
@@ -478,7 +772,7 @@ def get_paper_account() -> dict[str, Any]:
     }
 
 
-@app.post("/paper-trading/orders", status_code=201)
+# Legacy MVP paper endpoint disabled.
 def create_paper_order(payload: PaperOrderCreate) -> dict[str, Any]:
     symbol = require_symbol(payload.symbol)
     price = market_data.get_latest_quote(symbol).price
@@ -512,12 +806,12 @@ def create_paper_order(payload: PaperOrderCreate) -> dict[str, Any]:
     return order
 
 
-@app.get("/paper-trading/orders")
+# Legacy MVP paper endpoint disabled.
 def get_paper_orders() -> list[dict[str, Any]]:
     return paper_orders
 
 
-@app.get("/paper-trading/positions")
+# Legacy MVP paper endpoint disabled.
 def get_paper_positions() -> list[dict[str, Any]]:
     result = []
     for symbol, position in paper_positions.items():

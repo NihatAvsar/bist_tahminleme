@@ -46,6 +46,11 @@ class SignalEngine:
         index_change_percent: float | None = None,
         persist: bool = True,
         allow_trained_model: bool = True,
+        timeframe: str = "1D",
+        provider: str = "mock",
+        source: str = "mock",
+        is_delayed: bool = True,
+        delay_minutes: int = 15,
     ) -> SignalResult:
         if not rows:
             raise ValueError("Sinyal üretmek için OHLCV verisi gerekir.")
@@ -76,9 +81,17 @@ class SignalEngine:
             + 0.05 * regime.confidence
             - risk.penalty / 250
         )
+        
+        # Veri kalitesi sinyal güvenini etkilesin
+        quality_penalty_applied = False
+        if quality_score < 0.85:
+            confidence -= 0.15 * (1.0 - quality_score)
+            quality_penalty_applied = True
+            
         confidence = max(0.25, min(0.95, confidence))
         if signal == "HOLD":
             confidence = min(confidence, 0.68)
+            
         reasons, warnings, invalidations = self.explanation_engine.build(
             signal,
             rule,
@@ -86,6 +99,13 @@ class SignalEngine:
             regime,
             levels,
         )
+        
+        if quality_penalty_applied:
+            warnings.append("Veri kalitesi düşük olduğu için model güven skoru düşürüldü.")
+            if quality_score < 0.60:
+                signal = "HOLD"
+                warnings.append("Veri kalitesi kritik derecede düşük olduğu için sinyal TUT (HOLD) olarak belirlendi.")
+
         labels = {
             "BUY": "AL eğilimli model sinyali",
             "SELL": "SAT eğilimli model sinyali",
@@ -95,6 +115,7 @@ class SignalEngine:
         resistance = levels.resistances[0].price if levels.resistances else None
         result = SignalResult(
             symbol=symbol.upper(),
+            timeframe=timeframe,
             signal=signal,
             label=labels[signal],
             confidence=round(confidence, 2),
@@ -120,8 +141,11 @@ class SignalEngine:
             data_timestamp=datetime.fromisoformat(str(rows[-1].get("time") or rows[-1].get("timestamp"))),
             model_version=f"{self.VERSION}/{ml.model_version}",
             provider_source=provider_source,
+            provider=provider,
+            source=source,
+            is_delayed=is_delayed,
+            delay_minutes=delay_minutes,
         )
         if persist and self.repository is not None:
             self.repository.save(result)
         return result
-

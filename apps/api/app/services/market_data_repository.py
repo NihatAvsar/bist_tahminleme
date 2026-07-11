@@ -14,7 +14,16 @@ logger = logging.getLogger("bist-pusula.market-repository")
 
 class OHLCVRepository(ABC):
     @abstractmethod
-    def upsert(self, symbol: str, interval: str, source: str, rows: list[OHLCVBar]) -> dict[str, int]: ...
+    def upsert(
+        self,
+        symbol: str,
+        interval: str,
+        source: str,
+        rows: list[OHLCVBar],
+        provider: str = "mock",
+        is_delayed: bool = True,
+        delay_minutes: int = 15,
+    ) -> dict[str, int]: ...
 
     @abstractmethod
     def count(self, symbol: str, interval: str) -> int: ...
@@ -31,18 +40,33 @@ class OHLCVRepository(ABC):
 
 class InMemoryOHLCVRepository(OHLCVRepository):
     def __init__(self) -> None:
-        self.rows: dict[tuple[str, str, datetime], dict] = {}
+        self.rows: dict[tuple[str, str, datetime, str], dict] = {}
 
-    def upsert(self, symbol: str, interval: str, source: str, rows: list[OHLCVBar]) -> dict[str, int]:
+    def upsert(
+        self,
+        symbol: str,
+        interval: str,
+        source: str,
+        rows: list[OHLCVBar],
+        provider: str = "mock",
+        is_delayed: bool = True,
+        delay_minutes: int = 15,
+    ) -> dict[str, int]:
         inserted = 0
         updated = 0
         for row in rows:
-            key = (symbol.upper(), interval.lower(), row.timestamp)
+            key = (symbol.upper(), interval.lower(), row.timestamp, provider.lower().strip())
             if key in self.rows:
                 updated += 1
             else:
                 inserted += 1
-            self.rows[key] = {**row.model_dump(), "source": source}
+            self.rows[key] = {
+                **row.model_dump(),
+                "source": source,
+                "provider": provider.lower().strip(),
+                "is_delayed": is_delayed,
+                "delay_minutes": delay_minutes,
+            }
         return {"inserted": inserted, "updated": updated}
 
     def count(self, symbol: str, interval: str) -> int:
@@ -57,7 +81,7 @@ class InMemoryOHLCVRepository(OHLCVRepository):
     ) -> tuple[list[OHLCVBar], str | None]:
         matches = [
             payload
-            for (ticker, row_interval, timestamp), payload in self.rows.items()
+            for (ticker, row_interval, timestamp, provider_name), payload in self.rows.items()
             if ticker == symbol.upper()
             and row_interval == interval.lower()
             and (start_date is None or timestamp.date() >= start_date)
@@ -69,9 +93,19 @@ class InMemoryOHLCVRepository(OHLCVRepository):
 
 
 class SQLAlchemyOHLCVRepository(OHLCVRepository):
-    def upsert(self, symbol: str, interval: str, source: str, rows: list[OHLCVBar]) -> dict[str, int]:
+    def upsert(
+        self,
+        symbol: str,
+        interval: str,
+        source: str,
+        rows: list[OHLCVBar],
+        provider: str = "mock",
+        is_delayed: bool = True,
+        delay_minutes: int = 15,
+    ) -> dict[str, int]:
         inserted = 0
         updated = 0
+        p_name = provider.lower().strip()
         with SessionLocal.begin() as session:
             for row in rows:
                 existing = session.scalar(
@@ -79,6 +113,7 @@ class SQLAlchemyOHLCVRepository(OHLCVRepository):
                         OHLCVPrice.symbol == symbol.upper(),
                         OHLCVPrice.interval == interval.lower(),
                         OHLCVPrice.timestamp == row.timestamp,
+                        OHLCVPrice.provider == p_name,
                     )
                 )
                 if existing is None:
@@ -93,6 +128,9 @@ class SQLAlchemyOHLCVRepository(OHLCVRepository):
                             close=row.close,
                             volume=row.volume,
                             source=source,
+                            provider=p_name,
+                            is_delayed=is_delayed,
+                            delay_minutes=delay_minutes,
                         )
                     )
                     inserted += 1
@@ -103,6 +141,8 @@ class SQLAlchemyOHLCVRepository(OHLCVRepository):
                     existing.close = row.close
                     existing.volume = row.volume
                     existing.source = source
+                    existing.is_delayed = is_delayed
+                    existing.delay_minutes = delay_minutes
                     updated += 1
         return {"inserted": inserted, "updated": updated}
 
@@ -160,14 +200,23 @@ class ResilientOHLCVRepository(OHLCVRepository):
         self.fallback = fallback or InMemoryOHLCVRepository()
         self.fallback_active = False
 
-    def upsert(self, symbol: str, interval: str, source: str, rows: list[OHLCVBar]) -> dict[str, int]:
+    def upsert(
+        self,
+        symbol: str,
+        interval: str,
+        source: str,
+        rows: list[OHLCVBar],
+        provider: str = "mock",
+        is_delayed: bool = True,
+        delay_minutes: int = 15,
+    ) -> dict[str, int]:
         if not self.fallback_active:
             try:
-                return self.primary.upsert(symbol, interval, source, rows)
+                return self.primary.upsert(symbol, interval, source, rows, provider, is_delayed, delay_minutes)
             except Exception as exc:
                 self.fallback_active = True
                 logger.warning("Database unavailable; OHLCV repository switched to memory error=%s", exc)
-        return self.fallback.upsert(symbol, interval, source, rows)
+        return self.fallback.upsert(symbol, interval, source, rows, provider, is_delayed, delay_minutes)
 
     def count(self, symbol: str, interval: str) -> int:
         if not self.fallback_active:

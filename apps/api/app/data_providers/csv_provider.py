@@ -15,6 +15,7 @@ from .schemas import (
     OHLCVResponse,
     SymbolProfile,
 )
+from .timezone import ensure_market_timezone, now_market_time
 
 
 class CSVDataProvider(DataProvider):
@@ -22,6 +23,7 @@ class CSVDataProvider(DataProvider):
 
     provider_name = "csv"
     is_delayed = True
+    delay_minutes = 15
 
     def __init__(self, data_dir: str | Path, symbol_catalog_path: str | Path | None = None) -> None:
         self.data_dir = Path(data_dir)
@@ -40,11 +42,12 @@ class CSVDataProvider(DataProvider):
                         sector=row.get("sector") or "Bilinmiyor",
                         currency=row.get("currency") or "TRY",
                         is_active=(row.get("is_active") or "true").lower() in {"true", "1", "yes"},
+                        provider=self.provider_name,
                     )
                     for row in csv.DictReader(handle)
                 ]
         return [
-            SymbolProfile(symbol=path.stem.upper(), name=path.stem.upper())
+            SymbolProfile(symbol=path.stem.upper(), name=path.stem.upper(), provider=self.provider_name)
             for path in sorted(self.data_dir.glob("*.csv"))
             if path.name.lower() != "symbols.csv"
         ]
@@ -78,7 +81,7 @@ class CSVDataProvider(DataProvider):
             rows = list(csv.DictReader(handle))
         data = [
             OHLCVBar(
-                timestamp=datetime.fromisoformat(row.get("timestamp") or row["time"]),
+                timestamp=ensure_market_timezone(datetime.fromisoformat(row.get("timestamp") or row["time"])),
                 open=float(row["open"]),
                 high=float(row["high"]),
                 low=float(row["low"]),
@@ -100,6 +103,9 @@ class CSVDataProvider(DataProvider):
             source=self.provider_name,
             is_delayed=True,
             currency=profile.currency,
+            provider=self.provider_name,
+            delay_minutes=self.delay_minutes,
+            data_timestamp=data[-1].timestamp if data else None,
         )
 
     def get_latest_quote(self, symbol: str) -> LatestQuote:
@@ -117,6 +123,12 @@ class CSVDataProvider(DataProvider):
             timestamp=latest.timestamp,
             is_delayed=True,
             source=self.provider_name,
+            provider=self.provider_name,
+            delay_minutes=self.delay_minutes,
+            data_timestamp=latest.timestamp,
+            bid=round(latest.close * 0.9995, 2),
+            ask=round(latest.close * 1.0005, 2),
+            currency=response.currency,
         )
 
     def get_market_overview(self) -> MarketOverview:
@@ -154,4 +166,3 @@ class CSVDataProvider(DataProvider):
     def get_news(self, symbol: str) -> list[NewsItem]:
         self.get_symbol_profile(symbol)
         return []
-

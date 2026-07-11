@@ -12,6 +12,7 @@ export interface BacktestResult {
   equity_curve:Array<{time:string;value:number}>; trades:BacktestTrade[];
   best_trade:BacktestTrade|null; worst_trade:BacktestTrade|null;
   warnings:string[]; benchmarks:{buy_and_hold:number;cash:number;bist100:number|null;bist100_note:string};
+  missing_data_warnings?: string[];
 }
 
 export function BacktestResultSummary({result}:{result:BacktestResult}) {
@@ -30,4 +31,3 @@ export function BacktestResultSummary({result}:{result:BacktestResult}) {
     {result.worst_trade&&<div className="reason risk-reason"><AlertTriangle size={14}/>En kötü işlem: %{result.worst_trade.return_percent} · {result.worst_trade.entry_date}</div>}
   </div>;
 }
-

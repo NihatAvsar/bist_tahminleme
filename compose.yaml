@@ -9,7 +9,7 @@ services:
       MYSQL_PASSWORD: bist
       MYSQL_ROOT_PASSWORD: root
     ports:
-      - "3306:3306"
+      - "3307:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:
@@ -39,7 +39,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       CORS_ORIGINS: http://localhost:3000
       REAL_TRADING_ENABLED: "false"
-      DATA_PROVIDER: ${DATA_PROVIDER:-mock}
+      DATA_PROVIDER: ${DATA_PROVIDER:-yahoo}
       CSV_DATA_DIR: /app/data/csv
       EXTERNAL_API_BASE_URL: ${EXTERNAL_API_BASE_URL:-}
       EXTERNAL_API_KEY: ${EXTERNAL_API_KEY:-}

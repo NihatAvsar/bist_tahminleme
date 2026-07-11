@@ -32,34 +32,43 @@ export function ApiError({ message }: { message: string }) {
       <span>!</span>
       <div>
         <b>Canlı API verisine ulaşılamadı</b>
-        <p>{message} Ekranda güvenli demo verisi gösteriliyor.</p>
+        <p>{message} Veri sağlayıcı yanıt verene kadar piyasa verileri boş gösterilir.</p>
       </div>
     </div>
   );
 }
 
+import { DataSourceBadge } from "./DataSourceBadge";
+
 export function DataSourceNotice({
   source,
   isDelayed,
   updatedAt,
+  provider,
+  delayMinutes,
 }: {
   source: string;
   isDelayed: boolean;
   updatedAt: string;
+  provider?: string;
+  delayMinutes?: number;
 }) {
-  const normalized = source.toLowerCase();
-  const label = normalized === "mock" ? "Demo / Mock Data" : normalized === "csv" ? "CSV" : normalized === "mixed" ? "Mock + CSV Import" : "External";
-  const isDemo = ["mock", "csv", "mixed", "csv-import"].includes(normalized);
   return (
-    <div className="data-source-notice">
-      <span className={`source-dot ${isDemo ? "demo" : "external"}`} />
-      <span><b>Veri Kaynağı:</b> {label}</span>
-      <span>{isDelayed ? "Gecikmeli veri" : "Güncel veri"}</span>
-      <span>Son güncelleme: {new Date(updatedAt).toLocaleString("tr-TR")}</span>
-      {isDemo && <strong>Bu veriler gerçek piyasa verisi değildir.</strong>}
+    <div style={{ marginBottom: "1rem", display: "flex", alignItems: "center", gap: "6px" }}>
+      <span style={{ fontSize: "12px", color: "var(--muted)", fontWeight: 500 }}>Veri Kaynağı:</span>
+      <DataSourceBadge
+        meta={{
+          source: source as any,
+          provider: provider || "unknown",
+          is_delayed: isDelayed,
+          delay_minutes: delayMinutes != null ? delayMinutes : 15,
+          data_timestamp: updatedAt,
+        }}
+      />
     </div>
   );
 }
+
 
 export function SignalSummaryCard({
   signal,

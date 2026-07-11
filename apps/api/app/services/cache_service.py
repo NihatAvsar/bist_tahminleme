@@ -10,11 +10,18 @@ from app.core.config import get_settings
 
 logger = logging.getLogger("bist-pusula.cache")
 
-SYMBOLS_TTL = 3600
-MARKET_OVERVIEW_TTL = 60
+SYMBOLS_TTL = 6 * 3600          # 6 saat
+SYMBOL_PROFILE_TTL = 24 * 3600   # 24 saat
+# Fiyatlar ve piyasa özeti açılış ekranında gösterildiği için kısa tutulur.
+# Redis kalıcı olduğundan, uzun TTL'ler servis yeniden başlatılsa bile ilk
+# istekte eski kotasyonların dönmesine neden oluyordu.
 LATEST_QUOTE_TTL = 30
-INDICATORS_TTL = 300
-SIGNALS_TTL = 300
+MARKET_OVERVIEW_TTL = 60
+OHLCV_1D_TTL = 15 * 60          # 15 dakika
+INDICATORS_TTL = 5 * 60         # 5 dakika
+SIGNALS_TTL = 5 * 60            # 5 dakika
+FINANCIALS_TTL = 24 * 3600      # 24 saat
+NEWS_TTL = 10 * 60              # 10 dakika
 
 
 class CacheBackend(ABC):
@@ -94,4 +101,3 @@ def create_cache_backend() -> CacheBackend:
 @lru_cache
 def get_cache_backend() -> CacheBackend:
     return create_cache_backend()
-

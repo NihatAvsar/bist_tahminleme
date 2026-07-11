@@ -2,50 +2,17 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import {
-  Activity,
-  BarChart3,
-  Bell,
-  BookOpen,
-  BriefcaseBusiness,
-  CandlestickChart,
-  LayoutDashboard,
-  LineChart,
-  Settings,
-  ShieldCheck,
-  Star,
-  WalletCards,
-} from "./icons";
+import { Activity, BarChart3, Bell, BookOpen, BriefcaseBusiness, CandlestickChart, LayoutDashboard, LineChart, Settings, ShieldCheck, Star, WalletCards } from "./icons";
 
-const sections = [
-  {
-    label: "PİYASA",
-    items: [
-      { href: "/dashboard", label: "Genel Bakış", icon: LayoutDashboard },
-      { href: "/stocks", label: "Hisseler", icon: CandlestickChart },
-      { href: "/signals", label: "Model Sinyalleri", icon: Activity },
-    ],
-  },
-  {
-    label: "PORTFÖYÜM",
-    items: [
-      { href: "/portfolio", label: "Portföy", icon: BriefcaseBusiness },
-      { href: "/watchlist", label: "Takip Listesi", icon: Star },
-      { href: "/watchlist#alarms", label: "Alarmlar", icon: Bell },
-    ],
-  },
-  {
-    label: "ARAÇLAR",
-    items: [
-      { href: "/backtest", label: "Geriye Dönük Test", icon: LineChart },
-      { href: "/paper-trading", label: "Sanal İşlem", icon: WalletCards },
-      { href: "/about-disclaimer", label: "Metodoloji", icon: BookOpen },
-    ],
-  },
+const baseSections = [
+  {label:"PİYASA",items:[{href:"/dashboard",label:"Dashboard",icon:LayoutDashboard},{href:"/stocks",label:"Hisseler",icon:CandlestickChart},{href:"/signals",label:"Sinyaller",icon:Activity}]},
+  {label:"PORTFÖYÜM",items:[{href:"/portfolio",label:"Portföy",icon:BriefcaseBusiness},{href:"/watchlist",label:"Watchlist",icon:Star},{href:"/alerts",label:"Alarmlar",icon:Bell}]},
+  {label:"ARAÇLAR",items:[{href:"/backtest",label:"Backtest",icon:LineChart},{href:"/paper-trading",label:"Paper Trading",icon:WalletCards},{href:"/about-disclaimer",label:"Hakkında / Uyarılar",icon:BookOpen}]},
 ];
 
-export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function Sidebar({ open, onClose, isAdmin=false }: { open: boolean; onClose: () => void; isAdmin?: boolean }) {
   const pathname = usePathname();
+  const sections=isAdmin?[...baseSections,{label:"ADMIN",items:[{href:"/admin",label:"Admin Panel",icon:ShieldCheck}]}]:baseSections;
   return (
     <>
       {open && <button className="sidebar-backdrop" onClick={onClose} aria-label="Menüyü kapat" />}
@@ -61,25 +28,17 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
               {section.items.map((item) => {
                 const active = pathname === item.href || (item.href !== "/dashboard" && pathname.startsWith(item.href.split("#")[0]));
                 const Icon = item.icon;
-                return (
-                  <Link className={`nav-item ${active ? "active" : ""}`} href={item.href} key={item.href} onClick={onClose}>
-                    <Icon size={18} />
-                    <span>{item.label}</span>
-                  </Link>
-                );
+                return <Link className={`nav-item ${active ? "active" : ""}`} href={item.href} key={item.href} onClick={onClose}><Icon size={18}/><span>{item.label}</span></Link>;
               })}
             </div>
           ))}
         </nav>
         <div className="sidebar-footer">
           <Link href="/settings" className="nav-item"><Settings size={18} /> Ayarlar</Link>
-          <div className="security-note">
-            <ShieldCheck size={18} />
-            <span><b>Gerçek işlem kapalı</b><small>Yalnızca analiz ve simülasyon</small></span>
-          </div>
+          <Link href="/account" className="nav-item"><ShieldCheck size={18} /> Hesabım</Link>
+          <div className="security-note"><ShieldCheck size={18}/><span><b>Gerçek işlem kapalı</b><small>Yalnızca analiz ve simülasyon</small></span></div>
         </div>
       </aside>
     </>
   );
 }
-

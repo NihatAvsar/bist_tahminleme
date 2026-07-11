@@ -1,4 +1,5 @@
 from datetime import date
+import re
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -6,7 +7,9 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 def normalize_symbol(value: str) -> str:
     value = value.strip().upper()
-    if not value.isalpha() or not 3 <= len(value) <= 8:
+    # BIST'te A1CAP ve A1YEN gibi harf-rakam birleşimi semboller bulunur.
+    # Nokta, boşluk ve sağlayıcı uzantıları (.IS vb.) yine kabul edilmez.
+    if not re.fullmatch(r"[A-Z][A-Z0-9]{2,7}", value):
         raise ValueError("Geçersiz BIST sembolü")
     return value
 
@@ -45,6 +48,7 @@ class BacktestRequest(BaseModel):
     max_position_percent: float = Field(default=0.5, gt=0, le=1)
     strategy_type: Literal["rule_based", "ml_based", "hybrid", "buy_and_hold"] = "hybrid"
     timeframe: str = Field(default="1D", pattern=r"^[0-9]+[mhdwDWM]$")
+    data_source: Literal["live_provider", "database_real"] = "live_provider"
     _symbol = field_validator("symbol")(normalize_symbol)
 
     @model_validator(mode="before")
@@ -83,5 +87,8 @@ class PaperOrderCreate(BaseModel):
     symbol: str
     side: Literal["BUY", "SELL"]
     quantity: int = Field(gt=0, le=1_000_000)
-    order_type: Literal["MARKET"] = "MARKET"
+    order_type: Literal["MARKET", "LIMIT", "STOP_LOSS", "TAKE_PROFIT"] = "MARKET"
+    price: float | None = Field(default=None, gt=0)
+    stop_price: float | None = Field(default=None, gt=0)
+    limit_price: float | None = Field(default=None, gt=0)
     _symbol = field_validator("symbol")(normalize_symbol)

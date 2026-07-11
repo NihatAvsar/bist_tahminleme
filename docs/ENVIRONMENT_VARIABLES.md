@@ -1,0 +1,25 @@
+# Environment Variables
+
+`.env.example` temel değişkenleri içerir.
+
+Önemli değişkenler:
+
+- `APP_ENV`
+- `DATABASE_URL`
+- `REDIS_URL`
+- `JWT_SECRET`
+- `ACCESS_TOKEN_EXPIRE_MINUTES`
+- `REFRESH_TOKEN_EXPIRE_DAYS`
+- `DATA_PROVIDER`
+- `CORS_ALLOWED_ORIGINS`
+- `PAPER_COMMISSION_RATE`
+- `PAPER_SLIPPAGE_RATE`
+- `MAX_POSITION_PERCENT`
+- `MAX_DAILY_LOSS_PERCENT`
+- `MAX_OPEN_POSITIONS`
+- `MIN_SIGNAL_CONFIDENCE`
+- `BLOCK_HIGH_RISK_TRADES`
+- `TRADING_KILL_SWITCH`
+- `PAPER_TRADING_ENABLED`
+
+Production’da `JWT_SECRET=dev-change-me` veya boş kalırsa uygulama başlamaz.

@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Activity, AlertTriangle, BarChart3, Play, TrendingUp } from "@/components/icons";
-import { Disclaimer } from "@/components/ui";
+import { Disclaimer, DataSourceNotice } from "@/components/ui";
 import { BacktestResultSummary, type BacktestResult as Result } from "@/components/BacktestResultSummary";
 import { api } from "@/lib/api";
+import type { SymbolProfile } from "@/lib/types";
 
 interface Comparison {
   results:Result[]; best_performance:string; lowest_drawdown:string; most_stable:string;
@@ -20,17 +21,37 @@ function EquityChart({data}:{data:Array<{value:number}>}) {
 const strategyLabels:Record<string,string>={
   rule_based:"Kural Tabanlı",ml_based:"ML Tabanlı",hybrid:"Hibrit",buy_and_hold:"Al ve Tut",
 };
+const fallbackSymbols=["THYAO","ASELS","KCHOL","EREGL","BIMAS","SISE","TUPRS","GARAN","AKBNK","ISCTR"];
 
 export default function BacktestPage(){
+  const [providerStatus, setProviderStatus] = useState<any>(null);
+  const [symbols,setSymbols]=useState(fallbackSymbols);
   const [form,setForm]=useState({
     symbol:"THYAO",start_date:"",end_date:"",initial_cash:100000,commission_rate:.001,
     slippage_rate:.0005,stop_loss_percent:.06,take_profit_percent:.12,max_position_percent:.5,
     strategy_type:"hybrid",timeframe:"1D",
+    data_source:"database_real",
   });
   const [result,setResult]=useState<Result|null>(null);
   const [comparison,setComparison]=useState<Comparison|null>(null);
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState("");
+  
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const sym = params.get("symbol");
+    if (sym) {
+      setForm(prev => ({ ...prev, symbol: sym.toUpperCase() }));
+    }
+    
+    api<any>("/admin/data-provider/status")
+      .then(setProviderStatus)
+      .catch(() => {});
+    api<SymbolProfile[]>("/symbols")
+      .then(items=>setSymbols(items.map(item=>item.symbol)))
+      .catch(()=>{});
+  }, []);
+
   const payload=()=>({...form,start_date:form.start_date||null,end_date:form.end_date||null});
   async function run(){
     setLoading(true);setError("");setComparison(null);
@@ -45,18 +66,28 @@ export default function BacktestPage(){
     finally{setLoading(false)}
   }
   return <>
+    {providerStatus && (
+      <DataSourceNotice
+        source={providerStatus.provider}
+        isDelayed={providerStatus.is_delayed}
+        updatedAt={providerStatus.last_successful_request_at || new Date().toISOString()}
+        provider={providerStatus.real_provider}
+        delayMinutes={providerStatus.delay_minutes}
+      />
+    )}
     <div className="page-heading"><div><h1>Geriye Dönük Test</h1><p>Stratejileri komisyon, slippage ve risk kurallarıyla geçmiş veride sınayın.</p></div><span className="badge signal-hold">Look-ahead korumalı · Sonraki bar icrası</span></div>
     <div className="content-grid">
       <div className="section-stack">
         <div className="card">
           <div className="card-header"><h2><BarChart3 size={15}/> Test Parametreleri</h2></div>
           <div className="panel-body form-grid">
-            <div className="field"><label>Hisse</label><select className="input" value={form.symbol} onChange={e=>setForm({...form,symbol:e.target.value})}>{["THYAO","ASELS","KCHOL","EREGL","BIMAS","SISE","TUPRS","GARAN","AKBNK","ISCTR"].map(x=><option key={x}>{x}</option>)}</select></div>
+            <div className="field"><label>Hisse</label><select className="input" value={form.symbol} onChange={e=>setForm({...form,symbol:e.target.value})}>{symbols.map(x=><option key={x}>{x}</option>)}</select></div>
             <div className="field"><label>Strateji</label><select className="input" value={form.strategy_type} onChange={e=>setForm({...form,strategy_type:e.target.value})}>{Object.entries(strategyLabels).map(([value,label])=><option value={value} key={value}>{label}</option>)}</select></div>
             <div className="field"><label>Başlangıç Tarihi (opsiyonel)</label><input className="input" type="date" value={form.start_date} onChange={e=>setForm({...form,start_date:e.target.value})}/></div>
             <div className="field"><label>Bitiş Tarihi (opsiyonel)</label><input className="input" type="date" value={form.end_date} onChange={e=>setForm({...form,end_date:e.target.value})}/></div>
             <div className="field"><label>Başlangıç Sermayesi (₺)</label><input className="input" type="number" value={form.initial_cash} onChange={e=>setForm({...form,initial_cash:+e.target.value})}/></div>
             <div className="field"><label>Timeframe</label><select className="input" value={form.timeframe} onChange={e=>setForm({...form,timeframe:e.target.value})}><option>1D</option></select></div>
+            <div className="field"><label>Veri Kaynağı</label><select className="input" value={form.data_source} onChange={e=>setForm({...form,data_source:e.target.value})}><option value="live_provider">Canlı Veri Sağlayıcısı</option><option value="database_real">Doğrulanmış Gerçek Veritabanı</option></select></div>
             <div className="field"><label>Komisyon Oranı</label><input className="input" type="number" step=".0001" value={form.commission_rate} onChange={e=>setForm({...form,commission_rate:+e.target.value})}/></div>
             <div className="field"><label>Slippage Oranı</label><input className="input" type="number" step=".0001" value={form.slippage_rate} onChange={e=>setForm({...form,slippage_rate:+e.target.value})}/></div>
             <div className="field"><label>Stop-loss</label><input className="input" type="number" step=".01" value={form.stop_loss_percent} onChange={e=>setForm({...form,stop_loss_percent:+e.target.value})}/></div>
@@ -67,6 +98,12 @@ export default function BacktestPage(){
         </div>
         {error&&<div className="disclaimer" role="alert" style={{borderColor:"rgba(255,89,100,.3)"}}><AlertTriangle size={16}/>{error}</div>}
         {result&&<>
+          {result.missing_data_warnings && result.missing_data_warnings.map((warning: string, i: number) => (
+            <div className="disclaimer" role="alert" key={i} style={{borderColor:"rgba(245,158,11,.3)", color:"var(--amber)", marginBottom: 14}}>
+              <AlertTriangle size={15}/>
+              <span>{warning}</span>
+            </div>
+          ))}
           <div className="card"><div className="card-header"><h2><TrendingUp size={15} color="var(--green)"/> Sermaye Eğrisi · {strategyLabels[result.strategy_type]}</h2><span className={result.total_return_percent>=0?"positive":"negative"}>%{result.total_return_percent.toFixed(2)}</span></div><EquityChart data={result.equity_curve}/></div>
           {result.warnings.length>0&&<div className="card"><div className="card-header"><h2><AlertTriangle size={15} color="var(--amber)"/> Backtest Uyarıları</h2></div><div className="panel-body reason-list">{result.warnings.map(warning=><div className="reason risk-reason" key={warning}><AlertTriangle size={14}/>{warning}</div>)}</div></div>}
           <div className="card"><div className="card-header"><h2><Activity size={15}/> İşlem Geçmişi</h2><span className="updated">{result.total_trades} kapanan işlem</span></div><div className="table-wrap"><table className="table"><thead><tr><th>Giriş</th><th>Çıkış</th><th>Giriş</th><th>Çıkış</th><th>Lot</th><th>Net K/Z</th><th>Getiri</th><th>Neden</th></tr></thead><tbody>{result.trades.map((trade,index)=><tr key={index}><td>{trade.entry_date}</td><td>{trade.exit_date}</td><td>₺{trade.entry_price}</td><td>₺{trade.exit_price}</td><td>{trade.quantity}</td><td className={trade.net_pnl>=0?"positive":"negative"}>₺{trade.net_pnl}</td><td className={trade.return_percent>=0?"positive":"negative"}>%{trade.return_percent}</td><td>{trade.reason}</td></tr>)}</tbody></table></div></div>

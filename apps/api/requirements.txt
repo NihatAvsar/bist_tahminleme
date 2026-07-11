@@ -12,3 +12,6 @@ scikit-learn==1.7.0
 python-multipart==0.0.20
 pytest==8.4.1
 httpx==0.28.1
+alembic==1.16.4
+tzdata>=2024.1
+yfinance>=0.2.40

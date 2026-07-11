@@ -17,6 +17,7 @@ from .schemas import (
     OHLCVResponse,
     SymbolProfile,
 )
+from .timezone import ensure_market_timezone, now_market_time
 
 
 class MockDataProvider(DataProvider):
@@ -24,6 +25,7 @@ class MockDataProvider(DataProvider):
 
     provider_name = "mock"
     is_delayed = True
+    delay_minutes = 15
 
     def __init__(self, symbol_catalog_path: str | Path | None = None) -> None:
         api_root = Path(__file__).resolve().parents[2]
@@ -50,6 +52,7 @@ class MockDataProvider(DataProvider):
                     sector=row.get("sector", "Bilinmiyor").strip(),
                     currency=row.get("currency", "TRY").strip(),
                     is_active=row.get("is_active", "true").lower() in {"true", "1", "yes"},
+                    provider=self.provider_name,
                 ),
                 row,
             )
@@ -73,7 +76,7 @@ class MockDataProvider(DataProvider):
                 spread = abs(rng.gauss(0.009, 0.004))
                 points.append(
                     OHLCVBar(
-                        timestamp=datetime.combine(day, time.min),
+                        timestamp=ensure_market_timezone(datetime.combine(day, time.min)),
                         open=round(open_price, 2),
                         high=round(max(open_price, close) * (1 + spread), 2),
                         low=round(min(open_price, close) * (1 - spread), 2),
@@ -89,6 +92,7 @@ class MockDataProvider(DataProvider):
         return [
             point.model_copy(
                 update={
+                    "timestamp": ensure_market_timezone(point.timestamp),
                     "open": round(point.open * scale, 2),
                     "high": round(point.high * scale, 2),
                     "low": round(point.low * scale, 2),
@@ -128,6 +132,9 @@ class MockDataProvider(DataProvider):
             source=self.provider_name,
             is_delayed=self.is_delayed,
             currency=profile.currency,
+            provider=self.provider_name,
+            delay_minutes=self.delay_minutes,
+            data_timestamp=data[-1].timestamp if data else None,
         )
 
     def get_latest_quote(self, symbol: str) -> LatestQuote:
@@ -140,9 +147,15 @@ class MockDataProvider(DataProvider):
             change=round(change, 2),
             change_percent=round(change / previous.close * 100, 2),
             volume=latest.volume,
-            timestamp=datetime.now().replace(microsecond=0),
+            timestamp=now_market_time(),
             is_delayed=self.is_delayed,
             source=self.provider_name,
+            provider=self.provider_name,
+            delay_minutes=self.delay_minutes,
+            data_timestamp=latest.timestamp,
+            bid=round(latest.close * 0.9995, 2),
+            ask=round(latest.close * 1.0005, 2),
+            currency=response.currency,
         )
 
     def get_market_overview(self) -> MarketOverview:
@@ -175,10 +188,13 @@ class MockDataProvider(DataProvider):
             top_gainers=sorted_change[:4],
             top_losers=list(reversed(sorted_change[-4:])),
             volume_leaders=sorted(items, key=lambda item: item.volume, reverse=True)[:4],
-            updated_at=datetime.now().replace(microsecond=0),
+            updated_at=now_market_time(),
             source=self.provider_name,
             is_delayed=self.is_delayed,
-            data_note="Gecikmeli deterministik demo veri",
+            data_note="Gecikmeli deterministik gelistirme/test verisi",
+            provider=self.provider_name,
+            delay_minutes=self.delay_minutes,
+            data_timestamp=now_market_time(),
         )
 
     def get_financials(self, symbol: str) -> Financials:
@@ -193,6 +209,10 @@ class MockDataProvider(DataProvider):
                 "dividend_yield": round(seed % 55 / 10, 1),
             },
             source=self.provider_name,
+            is_delayed=self.is_delayed,
+            provider=self.provider_name,
+            delay_minutes=self.delay_minutes,
+            data_timestamp=now_market_time(),
         )
 
     def get_news(self, symbol: str) -> list[NewsItem]:
@@ -200,9 +220,11 @@ class MockDataProvider(DataProvider):
         return [
             NewsItem(
                 title=f"{profile.symbol} için örnek KAP gündemi",
-                source="Demo veri",
-                published_at=datetime.now().replace(microsecond=0),
+                source="Mock veri",
+                published_at=now_market_time(),
                 sentiment="neutral",
+                provider=self.provider_name,
+                is_delayed=self.is_delayed,
+                delay_minutes=self.delay_minutes,
             )
         ]
-

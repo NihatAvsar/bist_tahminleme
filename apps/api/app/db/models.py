@@ -13,7 +13,15 @@ class User(Base):
     __tablename__ = "users"
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(String(255), unique=True)
-    display_name: Mapped[str] = mapped_column(String(100), default="Demo Kullanıcı")
+    password_hash: Mapped[str] = mapped_column(String(255), default="")
+    full_name: Mapped[str] = mapped_column(String(120), default="")
+    display_name: Mapped[str] = mapped_column(String(100), default="")
+    role: Mapped[str] = mapped_column(String(20), default="USER")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class Symbol(Base):
@@ -30,7 +38,7 @@ class Symbol(Base):
 class OHLCVPrice(Base):
     __tablename__ = "ohlcv_prices"
     __table_args__ = (
-        UniqueConstraint("symbol", "interval", "timestamp", name="uq_ohlcv_symbol_interval_timestamp"),
+        UniqueConstraint("symbol", "interval", "timestamp", "provider", name="uq_ohlcv_symbol_interval_timestamp_provider"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
     symbol: Mapped[str] = mapped_column(String(12), index=True)
@@ -42,6 +50,9 @@ class OHLCVPrice(Base):
     close: Mapped[Decimal] = mapped_column(Numeric(18, 4))
     volume: Mapped[int] = mapped_column(BigInteger)
     source: Mapped[str] = mapped_column(String(30))
+    provider: Mapped[str] = mapped_column(String(30), default="mock")
+    is_delayed: Mapped[bool] = mapped_column(Boolean, default=True)
+    delay_minutes: Mapped[int] = mapped_column(Integer, default=15)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
@@ -98,8 +109,58 @@ class Alert(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     symbol: Mapped[str] = mapped_column(String(12))
     alert_type: Mapped[str] = mapped_column(String(30))
-    threshold: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
-    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    condition: Mapped[dict] = mapped_column(JSON, default=dict)
+    threshold_value: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    timeframe: Mapped[str] = mapped_column(String(8), default="1d")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    trigger_once: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_triggered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class AlertEvent(Base):
+    __tablename__ = "alert_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    alert_id: Mapped[int] = mapped_column(ForeignKey("alerts.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    symbol: Mapped[str] = mapped_column(String(12), index=True)
+    alert_type: Mapped[str] = mapped_column(String(30))
+    message: Mapped[str] = mapped_column(Text)
+    triggered_value: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    threshold_value: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    data_timestamp: Mapped[datetime] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    title: Mapped[str] = mapped_column(String(160))
+    message: Mapped[str] = mapped_column(Text)
+    type: Mapped[str] = mapped_column(String(30), default="ALERT")
+    severity: Mapped[str] = mapped_column(String(20), default="INFO")
+    related_symbol: Mapped[str | None] = mapped_column(String(12), nullable=True)
+    related_alert_id: Mapped[int | None] = mapped_column(ForeignKey("alerts.id"), nullable=True)
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class UserSettings(Base):
+    __tablename__ = "user_settings"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), unique=True, index=True)
+    theme: Mapped[str] = mapped_column(String(20), default="dark")
+    default_timeframe: Mapped[str] = mapped_column(String(8), default="1D")
+    default_commission_rate: Mapped[Decimal] = mapped_column(Numeric(8, 6), default=Decimal("0.001"))
+    default_slippage_rate: Mapped[Decimal] = mapped_column(Numeric(8, 6), default=Decimal("0.0005"))
+    risk_profile: Mapped[str] = mapped_column(String(20), default="MEDIUM")
+    paper_trading_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    notification_preferences: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class PortfolioPosition(Base):
@@ -134,7 +195,14 @@ class PaperAccount(Base):
     __tablename__ = "paper_accounts"
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    initial_cash: Mapped[Decimal] = mapped_column(Numeric(18, 2))
     cash_balance: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    equity: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    realized_pnl: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=0)
+    unrealized_pnl: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=0)
+    currency: Mapped[str] = mapped_column(String(8), default="TRY")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class PaperOrder(Base):
@@ -143,9 +211,20 @@ class PaperOrder(Base):
     account_id: Mapped[int] = mapped_column(ForeignKey("paper_accounts.id"))
     symbol: Mapped[str] = mapped_column(String(12))
     side: Mapped[str] = mapped_column(String(4))
+    order_type: Mapped[str] = mapped_column(String(20), default="MARKET")
     quantity: Mapped[int] = mapped_column(Integer)
+    price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    stop_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    limit_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
     status: Mapped[str] = mapped_column(String(12))
-    fill_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    filled_price: Mapped[Decimal | None] = mapped_column(Numeric(18, 4), nullable=True)
+    filled_quantity: Mapped[int] = mapped_column(Integer, default=0)
+    commission: Mapped[Decimal] = mapped_column(Numeric(18, 4), default=0)
+    slippage: Mapped[Decimal] = mapped_column(Numeric(18, 4), default=0)
+    reject_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    filled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
 class PaperPosition(Base):
@@ -154,7 +233,27 @@ class PaperPosition(Base):
     account_id: Mapped[int] = mapped_column(ForeignKey("paper_accounts.id"))
     symbol: Mapped[str] = mapped_column(String(12))
     quantity: Mapped[int] = mapped_column(Integer)
-    average_cost: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    average_price: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    current_price: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    market_value: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    unrealized_pnl: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=0)
+    unrealized_pnl_percent: Mapped[Decimal] = mapped_column(Numeric(8, 4), default=0)
+    realized_pnl: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=0)
+    opened_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class TradeJournal(Base):
+    __tablename__ = "trade_journal"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("paper_accounts.id"))
+    order_id: Mapped[int | None] = mapped_column(ForeignKey("paper_orders.id"), nullable=True)
+    symbol: Mapped[str] = mapped_column(String(12), index=True)
+    note: Mapped[str] = mapped_column(Text)
+    emotion: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    mistake_tags: Mapped[list] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class AuditLog(Base):
@@ -162,5 +261,27 @@ class AuditLog(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     action: Mapped[str] = mapped_column(String(80), index=True)
+    entity_type: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    entity_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    metadata_: Mapped[dict] = mapped_column("metadata", JSON, default=dict)
     details: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class JobHistory(Base):
+    __tablename__ = "market_data_jobs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_type: Mapped[str] = mapped_column(String(50), index=True)
+    status: Mapped[str] = mapped_column(String(20), index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    triggered_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    provider: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    inserted_count: Mapped[int] = mapped_column(Integer, default=0)
+    updated_count: Mapped[int] = mapped_column(Integer, default=0)
+    skipped_count: Mapped[int] = mapped_column(Integer, default=0)
+    error_count: Mapped[int] = mapped_column(Integer, default=0)
+    warnings: Mapped[list] = mapped_column(JSON, default=list)
+    errors: Mapped[list] = mapped_column(JSON, default=list)
+    metadata_: Mapped[dict] = mapped_column("metadata", JSON, default=dict)

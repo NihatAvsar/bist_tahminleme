@@ -3,27 +3,17 @@
 import React from "react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Activity, ArrowRight, BarChart3, Clock3, Eye, Gauge, Sparkles, TrendingDown, TrendingUp } from "@/components/icons";
+import { Activity, ArrowRight, BarChart3, Bell, Clock3, Eye, Gauge, Sparkles, TrendingDown, TrendingUp } from "@/components/icons";
 import { ApiError, Change, DataSourceNotice, Disclaimer, SignalBadge, StockLink } from "@/components/ui";
 import { api } from "@/lib/api";
 import type { MarketItem, MarketOverview } from "@/lib/types";
 
-const demoItems: MarketItem[] = [
-  { symbol: "THYAO", name: "Türk Hava Yolları", sector: "Ulaştırma", price: 291.25, change_percent: 2.48, volume: 4821000, signal: "BUY", confidence: .78, risk: "MEDIUM" },
-  { symbol: "ASELS", name: "Aselsan", sector: "Savunma", price: 84.45, change_percent: 1.83, volume: 6290000, signal: "BUY", confidence: .74, risk: "LOW" },
-  { symbol: "KCHOL", name: "Koç Holding", sector: "Holding", price: 186.80, change_percent: .94, volume: 3120000, signal: "HOLD", confidence: .61, risk: "MEDIUM" },
-  { symbol: "TUPRS", name: "Tüpraş", sector: "Enerji", price: 176.90, change_percent: -.76, volume: 3840000, signal: "HOLD", confidence: .58, risk: "MEDIUM" },
-  { symbol: "EREGL", name: "Ereğli Demir Çelik", sector: "Metal", price: 28.72, change_percent: -1.62, volume: 9120000, signal: "SELL", confidence: .71, risk: "HIGH" },
-  { symbol: "GARAN", name: "Garanti BBVA", sector: "Bankacılık", price: 128.10, change_percent: -2.13, volume: 7210000, signal: "SELL", confidence: .76, risk: "HIGH" },
-];
-
 const fallback: MarketOverview = {
-  index: { symbol: "XU100", name: "BIST 100", value: 10873.52, change_percent: 1.24, status: "Pozitif" },
-  market_risk: "ORTA", advancers: 67, decliners: 31,
-  top_gainers: demoItems.slice(0, 3), top_losers: demoItems.slice(-3).reverse(),
-  volume_leaders: [demoItems[4], demoItems[5], demoItems[1]], signals: demoItems,
-  updated_at: new Date().toISOString(), data_note: "15 dakika gecikmeli demo veri",
-  source: "mock", is_delayed: true,
+  index: { symbol: "XU100", name: "BIST 100", value: 0, change_percent: 0, status: "Veri yok" },
+  market_risk: "YOK", advancers: 0, decliners: 0,
+  top_gainers: [], top_losers: [], volume_leaders: [], signals: [],
+  updated_at: new Date(0).toISOString(), data_note: "Veri alınamadı",
+  source: "external", provider: "unknown", is_delayed: true, delay_minutes: 15,
 };
 
 function StockRows({ items }: { items: MarketItem[] }) {
@@ -54,16 +44,35 @@ function MiniChart({ positive }: { positive: boolean }) {
 
 export default function DashboardPage() {
   const [data, setData] = useState<MarketOverview>(fallback);
+  const [personal,setPersonal]=useState({watchlistCount:0,unread:0,recentAlerts:0,paperEquity:100000});
   const [error,setError]=useState("");
-  useEffect(() => { api<MarketOverview>("/market/overview").then(setData).catch(reason => {setData(fallback);setError(reason instanceof Error?reason.message:"Piyasa verisi alınamadı")}); }, []);
+  const updatedAt = new Date(data.updated_at);
+  const updatedAtLabel = Number.isNaN(updatedAt.getTime())
+    ? "Güncelleme zamanı bilinmiyor"
+    : updatedAt.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+  const signalCounts = data.signals.reduce(
+    (counts, item) => {
+      counts[item.signal] += 1;
+      return counts;
+    },
+    { BUY: 0, SELL: 0, HOLD: 0 },
+  );
+  useEffect(() => { api<MarketOverview>("/market/overview?refresh=true").then(setData).catch(reason => {setData(fallback);setError(reason instanceof Error?reason.message:"Piyasa verisi alınamadı")});Promise.all([api<any[]>("/watchlist"),api<{unread_count:number}>("/notifications/unread-count"),api<any[]>("/alerts/events"),api<{total_equity:number}>("/paper-trading/account")]).then(([w,n,e,p])=>setPersonal({watchlistCount:w.length,unread:n.unread_count,recentAlerts:e.length,paperEquity:p.total_equity})).catch(()=>{}); }, []);
   return (
     <>
       <div className="page-heading">
         <div><h1>Piyasa Genel Bakış</h1><p>Borsa İstanbul&apos;daki son hareketler ve model sinyallerine hızlı bakış.</p></div>
-        <div className="heading-actions"><span className="updated"><Clock3 size={13} /> Son güncelleme 10:42 · {data.data_note}</span><button className="btn"><Eye size={14} /> Görünümü düzenle</button></div>
+        <div className="heading-actions"><span className="updated"><Clock3 size={13} /> Son güncelleme {updatedAtLabel} · {data.data_note}</span><button className="btn"><Eye size={14} /> Görünümü düzenle</button></div>
       </div>
       {error&&<ApiError message={error}/>}
       <DataSourceNotice source={data.source} isDelayed={data.is_delayed} updatedAt={data.updated_at}/>
+
+      <section className="metric-grid" style={{marginTop:14}}>
+        <div className="card metric-card"><div className="metric-label"><span><Eye size={14}/> WatchlistSignalsWidget</span></div><div className="metric-value">{personal.watchlistCount}</div><div className="metric-sub">Takip listenizdeki hisse</div></div>
+        <div className="card metric-card"><div className="metric-label"><span><Bell size={14}/> RecentAlertsWidget</span></div><div className="metric-value">{personal.recentAlerts}</div><div className="metric-sub">{personal.unread} okunmamış bildirim</div></div>
+        <div className="card metric-card"><div className="metric-label"><span><Gauge size={14}/> PaperTradingSummaryWidget</span></div><div className="metric-value">₺{personal.paperEquity.toLocaleString("tr-TR")}</div><div className="metric-sub">Sanal portföy özeti</div></div>
+        <div className="card metric-card"><div className="metric-label"><span><Sparkles size={14}/> TopSignalsWidget</span></div><div className="metric-value">{data.signals.length}</div><div className="metric-sub">En güçlü model sinyalleri</div></div>
+      </section>
 
       <section className="metric-grid">
         <div className="card metric-card">
@@ -83,8 +92,8 @@ export default function DashboardPage() {
         </div>
         <div className="card metric-card">
           <div className="metric-label"><span><Sparkles size={14} /> Bugünkü Sinyaller</span></div>
-          <div className="metric-value"><span className="positive">12</span><small>AL eğilimli</small></div>
-          <div className="metric-sub"><span className="negative">5 SAT</span> · 21 TUT sinyali</div>
+          <div className="metric-value"><span className="positive">{signalCounts.BUY}</span><small>AL eğilimli</small></div>
+          <div className="metric-sub"><span className="negative">{signalCounts.SELL} SAT</span> · {signalCounts.HOLD} TUT sinyali</div>
         </div>
       </section>
 
@@ -110,7 +119,7 @@ export default function DashboardPage() {
           </div>
           <div className="card market-comment">
             <div><span className="spark"><Sparkles size={15}/></span><span><h3>Piyasa Yorumu</h3><small>Model özeti · 10:40</small></span></div>
-            <p><b>BIST 100 güne pozitif başladı.</b> Bankacılık endeksindeki hacim artışı görünümü desteklerken sanayi tarafında seçici hareket izleniyor. Volatilite nedeniyle risk yönetimi önemini koruyor.</p>
+            <p><b>{data.index.name}</b> için görünüm, bağlı veri sağlayıcıdan gelen son piyasa özeti ve model sinyallerine göre güncellenir. Veri alınamadığında yorum üretilmez.</p>
             <Disclaimer compact />
           </div>
         </div>

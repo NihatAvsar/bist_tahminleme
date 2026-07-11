@@ -1,13 +1,14 @@
-# Gelecek Trade Bot Yol Haritası
+# Future Trade Bot Roadmap
 
-1. Lisanslı gerçek zamanlı veri ve veri kalite kontrolleri.
-2. Aracı kurum sandbox API entegrasyonu ve güçlü kimlik doğrulama.
-3. Backtest → paper trading → sınırlı pilot geçiş kapıları.
-4. Emir öncesi açık kullanıcı onayı ve risk onayı.
-5. Stop-loss/take-profit emirleri, günlük maksimum zarar ve pozisyon limitleri.
-6. Kullanıcı bazlı risk profili ve portföy optimizasyonu.
-7. Canlı audit/log ekranı, anomali alarmı ve kill switch.
-8. Küçük ölçekli canlı işlem için bağımsız güvenlik ve mevzuat incelemesi.
+Bu yol haritası yalnızca gelecek güvenli mimari içindir; mevcut sürümde canlı trade bot yoktur.
 
-Gerçek emir özelliği yalnızca varsayılan kapalı, anahtarsız çalışmayan ve geri alınabilir kontrollere sahip ayrı bir dağıtım olarak ele alınacaktır.
+1. Paper trading sonuçlarını uzun süre gözlemle.
+2. Backtest ve paper sonuçları arasındaki farkları raporla.
+3. Kullanıcı bazlı risk profili ve limitleri ekle.
+4. Şifreli API key vault tasarla.
+5. Broker sandbox entegrasyonu ekle.
+6. Kill switch, günlük zarar limiti ve emir öncesi onay ekranını zorunlu kıl.
+7. Regülasyon ve veri lisansı gerekliliklerini doğrula.
+8. Sadece açık kullanıcı onayıyla, sınırlı canlı pilot tasarla.
 
+Canlı emir gönderme, bu aşamanın kapsamı dışındadır.

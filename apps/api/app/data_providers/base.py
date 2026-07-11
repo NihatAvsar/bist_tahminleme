@@ -16,6 +16,7 @@ class DataProvider(ABC):
 
     provider_name: str
     is_delayed: bool = True
+    delay_minutes: int = 0
 
     @abstractmethod
     def get_symbols(self) -> list[SymbolProfile]: ...
@@ -44,3 +45,16 @@ class DataProvider(ABC):
     @abstractmethod
     def get_news(self, symbol: str) -> list[NewsItem]: ...
 
+    def get_bulk_quotes(self, symbols: list[str]) -> dict[str, LatestQuote]:
+        """Fetch quotes for multiple symbols in one call.
+
+        Default implementation calls get_latest_quote() per symbol.
+        Providers may override with a more efficient batch approach.
+        """
+        result: dict[str, LatestQuote] = {}
+        for sym in symbols:
+            try:
+                result[sym.upper()] = self.get_latest_quote(sym)
+            except Exception:
+                pass
+        return result

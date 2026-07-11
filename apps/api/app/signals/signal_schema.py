@@ -33,4 +33,9 @@ class SignalResult(BaseModel):
     data_timestamp: datetime
     model_version: str
     provider_source: str
+    provider: str = "mock"
+    source: str = "mock"
+    is_delayed: bool = True
+    delay_minutes: int = 15
+    signal_generated_at: datetime = Field(default_factory=datetime.utcnow)
     disclaimer: str = "Bu çıktı yatırım tavsiyesi değildir."

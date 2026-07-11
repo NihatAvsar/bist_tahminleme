@@ -228,3 +228,281 @@ footer { border-top: 1px solid var(--line); color: #52606d; display: flex; font-
   .table { min-width: 620px; }
   footer { flex-direction: column; gap: 7px; padding: 16px; }
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   DataSourceBadge — Veri kaynağı göstergesi
+   Durumlar: live (CANLI) | delayed (GECİKMELİ) | demo (DEMO) | csv | external
+   ═══════════════════════════════════════════════════════════════ */
+.data-source-badge {
+  align-items: center;
+  border: 1px solid;
+  border-radius: 20px;
+  display: inline-flex;
+  font-size: 8px;
+  font-weight: 750;
+  gap: 5px;
+  letter-spacing: .6px;
+  padding: 4px 9px 4px 7px;
+  white-space: nowrap;
+}
+
+/* Nokta göstergesi */
+.data-source-badge__dot {
+  border-radius: 50%;
+  display: block;
+  flex: 0 0 auto;
+  height: 6px;
+  width: 6px;
+}
+
+.data-source-badge__label {
+  font-weight: 800;
+  letter-spacing: .8px;
+}
+
+.data-source-badge__provider {
+  background: rgba(255,255,255,.06);
+  border-radius: 4px;
+  font-size: 7px;
+  padding: 2px 5px;
+}
+
+.data-source-badge__delay {
+  color: inherit;
+  opacity: .72;
+}
+
+.data-source-badge__timestamp {
+  font-weight: 500;
+  opacity: .6;
+}
+
+/* Kompakt mod — sadece nokta */
+.data-source-badge--compact {
+  border: none;
+  padding: 0;
+  background: none;
+}
+
+/* ── Durum renkleri ────────────────────────────────────────── */
+
+/* CANLI — gerçek, gecikmesiz */
+.data-source-badge--live {
+  background: rgba(33, 217, 152, .08);
+  border-color: rgba(33, 217, 152, .28);
+  color: var(--green);
+}
+.data-source-badge--live .data-source-badge__dot {
+  animation: badge-pulse-green 1.6s infinite;
+  background: var(--green);
+}
+
+/* GECİKMELİ — gerçek ama gecikmeli */
+.data-source-badge--delayed {
+  background: rgba(242, 184, 75, .08);
+  border-color: rgba(242, 184, 75, .28);
+  color: var(--amber);
+}
+.data-source-badge--delayed .data-source-badge__dot {
+  background: var(--amber);
+  box-shadow: 0 0 6px rgba(242, 184, 75, .6);
+}
+
+/* DEMO — mock veri */
+.data-source-badge--demo {
+  background: rgba(148, 120, 255, .08);
+  border-color: rgba(148, 120, 255, .25);
+  color: var(--purple);
+}
+.data-source-badge--demo .data-source-badge__dot {
+  background: var(--purple);
+  opacity: .75;
+}
+
+/* CSV */
+.data-source-badge--csv {
+  background: rgba(85, 166, 255, .08);
+  border-color: rgba(85, 166, 255, .25);
+  color: var(--blue);
+}
+.data-source-badge--csv .data-source-badge__dot {
+  background: var(--blue);
+}
+
+/* HARİCİ */
+.data-source-badge--external {
+  background: rgba(255, 255, 255, .04);
+  border-color: rgba(255, 255, 255, .1);
+  color: var(--muted-2);
+}
+.data-source-badge--external .data-source-badge__dot {
+  background: var(--muted-2);
+}
+
+/* Animasyonlar */
+@keyframes badge-pulse-green {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(33, 217, 152, .55); opacity: 1; }
+  50%       { box-shadow: 0 0 0 5px rgba(33, 217, 152, 0);  opacity: .8; }
+}
+
+/* ═══════════════════════════════════════════════
+   PROVIDER STATUS CARD
+   Admin panelde veri sağlayıcı durum kartı
+═══════════════════════════════════════════════ */
+.provider-status-card {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 1.25rem 1.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.psc-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.psc-title-row {
+  display: flex;
+  align-items: center;
+  gap: .625rem;
+}
+
+.psc-title {
+  margin: 0;
+  font-size: .9375rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* Durum noktası */
+.psc-indicator-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.psc-indicator-dot[data-status="live"] {
+  background: var(--green);
+  animation: badge-pulse-green 1.8s ease-in-out infinite;
+}
+.psc-indicator-dot[data-status="delayed"] {
+  background: var(--amber);
+}
+.psc-indicator-dot[data-status="unconfigured"] {
+  background: var(--muted);
+}
+
+/* Test butonu */
+.psc-test-btn {
+  padding: .4rem .9rem;
+  border-radius: 8px;
+  border: 1px solid var(--blue);
+  background: rgba(85, 166, 255, .08);
+  color: var(--blue);
+  font-size: .8125rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background .15s, transform .1s;
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  white-space: nowrap;
+}
+.psc-test-btn:hover:not(:disabled) {
+  background: rgba(85, 166, 255, .18);
+  transform: translateY(-1px);
+}
+.psc-test-btn:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+
+/* Spinner */
+.psc-spinner {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border: 2px solid rgba(85, 166, 255, .3);
+  border-top-color: var(--blue);
+  border-radius: 50%;
+  animation: psc-spin .7s linear infinite;
+}
+@keyframes psc-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Stat grid */
+.psc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: .625rem .5rem;
+}
+
+.psc-stat {
+  display: flex;
+  flex-direction: column;
+  gap: .2rem;
+  padding: .6rem .75rem;
+  background: var(--panel-2);
+  border: 1px solid var(--line-soft);
+  border-radius: 9px;
+}
+
+.psc-stat-label {
+  font-size: .7rem;
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.psc-stat-value {
+  font-size: .875rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.psc-mono { font-family: monospace; font-size: .8rem; }
+
+.psc-ok   { color: var(--green); }
+.psc-warn { color: var(--amber); }
+
+/* Provider badge (DATA_PROVIDER tipi rengi) */
+.psc-badge[data-type="mock"]     { color: var(--purple); }
+.psc-badge[data-type="csv"]      { color: var(--blue); }
+.psc-badge[data-type="external"] { color: var(--muted-2); }
+.psc-badge[data-type="real"]     { color: var(--green); }
+
+/* Test sonucu */
+.psc-test-result {
+  border-radius: 9px;
+  padding: .75rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: .35rem;
+  font-size: .8125rem;
+}
+.psc-result-ok   { background: rgba(33, 217, 152, .07); border: 1px solid rgba(33, 217, 152, .2); }
+.psc-result-fail { background: rgba(255, 89, 100, .07); border: 1px solid rgba(255, 89, 100, .2); }
+
+.psc-result-row {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+.psc-result-icon {
+  font-size: 1rem;
+  font-weight: 700;
+}
+.psc-result-ok   .psc-result-icon { color: var(--green); }
+.psc-result-fail .psc-result-icon { color: var(--red); }
+
+.psc-result-msg   { font-weight: 600; color: var(--text); }
+.psc-result-error { color: var(--red); font-size: .775rem; word-break: break-word; }
+.psc-result-time  { color: var(--muted); font-size: .75rem; }

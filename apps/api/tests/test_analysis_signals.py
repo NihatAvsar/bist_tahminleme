@@ -8,6 +8,7 @@ from app.signals.explanation_engine import ExplanationEngine
 from app.signals.ml_strategy import MLStrategy
 from app.signals.risk_filter import RiskAssessment, RiskFilter
 from app.signals.rule_based_strategy import RuleBasedStrategy, RuleScore
+from app.signals.signal_engine import SignalEngine
 from app.signals.signal_schema import SignalResult
 from app.tests_helpers import trending_rows
 
@@ -110,6 +111,21 @@ def test_signal_schema_enforces_score_contract_and_disclaimer() -> None:
     )
     assert result.signal == "BUY"
     assert result.disclaimer == "Bu çıktı yatırım tavsiyesi değildir."
+
+
+def test_signal_engine_records_requested_timeframe() -> None:
+    result = SignalEngine().generate(
+        "THYAO",
+        trending_rows(260, oscillation=3),
+        provider_source="yahoo",
+        provider="yahoo",
+        source="yahoo",
+        timeframe="1H",
+        persist=False,
+    )
+    assert result.timeframe == "1H"
+    assert result.signal in {"BUY", "SELL", "HOLD"}
+    assert 0 <= result.confidence <= 1
 
 
 def test_ml_strategy_uses_time_split_and_can_save_load(tmp_path) -> None:

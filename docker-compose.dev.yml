@@ -1,0 +1,29 @@
+services:
+  api:
+    build: ./apps/api
+    env_file: .env.example
+    ports:
+      - "8001:8000"
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+  web:
+    build:
+      context: ./apps/web
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8001
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8001
+    ports:
+      - "3001:3000"
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: bist
+      MYSQL_USER: bist
+      MYSQL_PASSWORD: bist
+      MYSQL_ROOT_PASSWORD: root
+    ports:
+      - "13306:3306"
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "16379:6379"

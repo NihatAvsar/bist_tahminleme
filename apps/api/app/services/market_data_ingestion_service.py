@@ -27,13 +27,25 @@ class MarketDataIngestionService:
         self.quality = quality
         self.market_data = market_data
 
-    def upsert_ohlcv_data(self, symbol: str, interval: str, source: str, rows: list) -> dict:
+    def upsert_ohlcv_data(
+        self,
+        symbol: str,
+        interval: str,
+        source: str,
+        rows: list,
+        provider: str = "mock",
+        is_delayed: bool = True,
+        delay_minutes: int = 15,
+    ) -> dict:
         quality_result = self.quality.validate(symbol, rows)
         counts = self.repository.upsert(
             symbol,
             interval,
             source,
             quality_result.valid_data,
+            provider,
+            is_delayed,
+            delay_minutes,
         )
         if self.market_data:
             self.market_data.invalidate_symbol(symbol)
@@ -61,6 +73,9 @@ class MarketDataIngestionService:
             response.interval,
             response.source,
             response.data,
+            getattr(response, "provider", "mock"),
+            getattr(response, "is_delayed", True),
+            getattr(response, "delay_minutes", 15),
         )
         logger.info(
             "OHLCV sync completed symbol=%s inserted=%s updated=%s invalid=%s",
@@ -71,14 +86,19 @@ class MarketDataIngestionService:
         )
         return result
 
-    def sync_all_symbols(self, interval: str = "1d") -> dict:
+    def sync_all_symbols(
+        self,
+        interval: str = "1d",
+        start_date: date | None = None,
+        end_date: date | None = None,
+    ) -> dict:
         results = []
         failures = []
         for profile in self.provider.get_symbols():
             if not profile.is_active:
                 continue
             try:
-                results.append(self.sync_symbol_ohlcv(profile.symbol, interval))
+                results.append(self.sync_symbol_ohlcv(profile.symbol, interval, start_date, end_date))
             except Exception as exc:
                 logger.exception("OHLCV sync failed symbol=%s", profile.symbol)
                 failures.append({"symbol": profile.symbol, "error": str(exc)})
@@ -127,3 +147,23 @@ class MarketDataIngestionService:
             "persisted": persisted,
             "warning": error,
         }
+
+    def refresh_latest_quote(self, symbol: str) -> dict:
+        logger.info("Refreshing latest quote symbol=%s", symbol)
+        quote = self.provider.get_latest_quote(symbol)
+        if self.market_data:
+            provider_key = getattr(self.provider, "real_provider", self.provider.provider_name)
+            key = f"market:{provider_key}:quote:{symbol.upper()}"
+            from app.services.cache_service import LATEST_QUOTE_TTL
+            self.market_data.cache.set(key, quote.model_dump(mode="json"), LATEST_QUOTE_TTL)
+        return quote.model_dump(mode="json")
+
+    def refresh_market_overview(self) -> dict:
+        logger.info("Refreshing market overview")
+        overview = self.provider.get_market_overview()
+        if self.market_data:
+            provider_key = getattr(self.provider, "real_provider", self.provider.provider_name)
+            key = f"market:{provider_key}:overview"
+            from app.services.cache_service import MARKET_OVERVIEW_TTL
+            self.market_data.cache.set(key, overview.model_dump(mode="json"), MARKET_OVERVIEW_TTL)
+        return overview.model_dump(mode="json")
