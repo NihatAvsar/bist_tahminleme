@@ -57,7 +57,7 @@ export default function DashboardPage() {
     },
     { BUY: 0, SELL: 0, HOLD: 0 },
   );
-  useEffect(() => { api<MarketOverview>("/market/overview?refresh=true").then(setData).catch(reason => {setData(fallback);setError(reason instanceof Error?reason.message:"Piyasa verisi alınamadı")});Promise.all([api<any[]>("/watchlist"),api<{unread_count:number}>("/notifications/unread-count"),api<any[]>("/alerts/events"),api<{total_equity:number}>("/paper-trading/account")]).then(([w,n,e,p])=>setPersonal({watchlistCount:w.length,unread:n.unread_count,recentAlerts:e.length,paperEquity:p.total_equity})).catch(()=>{}); }, []);
+  useEffect(() => { api<MarketOverview>("/market/overview").then(setData).catch(reason => {setData(fallback);setError(reason instanceof Error?reason.message:"Piyasa verisi alınamadı")});Promise.all([api<any[]>("/watchlist"),api<{unread_count:number}>("/notifications/unread-count"),api<any[]>("/alerts/events"),api<{total_equity:number}>("/paper-trading/account")]).then(([w,n,e,p])=>setPersonal({watchlistCount:w.length,unread:n.unread_count,recentAlerts:e.length,paperEquity:p.total_equity})).catch(()=>{}); }, []);
   return (
     <>
       <div className="page-heading">

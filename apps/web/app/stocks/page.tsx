@@ -92,7 +92,7 @@ export default function StocksPage() {
     const symbolsToFetch = pageItems.filter(item => item.price === 0).map(item => item.symbol);
     if (symbolsToFetch.length === 0) return;
 
-    api<MarketItem[]>(`/stocks/quotes/bulk?symbols=${symbolsToFetch.join(",")}&refresh=true`)
+    api<MarketItem[]>(`/stocks/quotes/bulk?symbols=${symbolsToFetch.join(",")}`)
       .then(quotes => {
         const quotesMap = new Map(quotes.map(q => [q.symbol, q]));
         setItems(prev => prev.map(item => {
